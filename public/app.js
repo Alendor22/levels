@@ -1,0 +1,142 @@
+(() => {
+"use strict";
+const $ = id => document.getElementById(id);
+const labels = ["Orientation","Initial Relaxation","Attentional Coherence","Quieting","Sensory Softening","Body Release","Breath Synchrony","Inner Observation","Threshold State","Mind Awake / Body Asleep","Access Channel","Expanded Awareness","Stabilized Expansion","Detachment","No-Time Drift","Deep Stillness","Imagery Field","Heart-Centered Calm","Intuitive Receptivity","Transition Edge","Bridge","Reentry Drift","Recent Transition Zone","Belief-System Field I","Belief-System Field II","Recovery / Reframing","Rest / Reception","Integration Field","Contemplative Depth","Symbolic Cognition","Expanded Interior Space","Transpersonal Quiet","Nonlocal Perspective","Unity Drift","Open-Field Awareness"];
+const ids = ["goal","timeAvailableMin","stress","fatigue","recommendBtn","focusLevel","sessionMinutes","masterVol","noiseVol","voiceVol","modDepth","harmonicMix","speechMode","installBtn","startBtn","pauseBtn","resumeBtn","stopBtn","exportBtn","status","timer","beatRange","stateLabel","reasonText","authState","avgScore","totalSessions","sessionScore","saveOutcomeBtn","exportHistoryBtn","clearHistoryBtn","downloadArea","goalChart","focusChart","historyTable","supabaseUrl","supabaseKey","authEmail","authPassword","saveSyncConfigBtn","signUpBtn","signInBtn","signOutBtn","pushCloudBtn","pullCloudBtn"];
+const e = Object.fromEntries(ids.map(id => [id, $(id)]));
+for (let n=1;n<=35;n++){const option=document.createElement("option");option.value=n;option.textContent="Focus "+n+" — "+labels[n-1];e.focusLevel.append(option);}
+e.focusLevel.value="10";
+const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,Number(v)||0));
+const b0=n=>n<=3?14-(n-1):n<=10?11.5-(n-4)*.5:n<=15?7.5-(n-11)*.5:n<=21?5-(n-16)*.35:n<=27?3-(n-22)*.22:Math.max(.7,1.7-(n-28)*.12);
+const b1=n=>Math.max(.65,b0(n)*.92);
+const fmt=s=>String(Math.floor(s/60)).padStart(2,"0")+":"+String(Math.floor(s%60)).padStart(2,"0");
+const json=(key,fallback)=>{try{return JSON.parse(localStorage.getItem(key)||"null")??fallback}catch{return fallback}};
+const getSession=()=>json("focus_auth_session",null);
+const key=()=> "focus_history:"+ (getSession()?.user?.id || "guest");
+const history=()=>json(key(),[]);
+const saveHistory=rows=>localStorage.setItem(key(),JSON.stringify(rows.slice(-300)));
+const status=(text,error=false)=>{e.status.textContent=text;e.status.style.color=error?"#ff9393":"#7ad593"};
+let running=null, recorder=null, parts=[], lastBlob=null, lastMime="", promptEvent=null, lastLevel=10;
+function chart(canvas,title,counts){
+ const c=canvas.getContext("2d"),w=canvas.width,h=canvas.height;c.clearRect(0,0,w,h);c.fillStyle="#0d1430";c.fillRect(0,0,w,h);c.fillStyle="#f4f7ff";c.font="14px sans-serif";c.fillText(title,12,22);
+ const rows=Object.entries(counts).slice(0,6);if(!rows.length){c.fillStyle="#9ba8cc";c.fillText("No sessions yet",12,52);return;}
+ const mx=Math.max(1,...rows.map(x=>x[1]));rows.forEach(([name,value],i)=>{const y=40+29*i,bw=280*value/mx;c.fillStyle="#9ba8cc";c.fillText(String(name).slice(0,10),12,y+10);c.fillStyle="#8ab4ff";c.fillRect(100,y,Math.max(3,bw),14);c.fillStyle="#f4f7ff";c.fillText(String(value),108+bw,y+12)});
+}
+function refresh(){
+ const n=+e.focusLevel.value,min=clamp(e.sessionMinutes.value,10,30);
+ e.beatRange.textContent=b0(n).toFixed(2)+" → "+b1(n).toFixed(2)+" Hz";e.stateLabel.textContent=labels[n-1];if(!running)e.timer.textContent=fmt(min*60);
+ const rows=history();e.totalSessions.textContent=String(rows.length);e.avgScore.textContent=(rows.length?rows.reduce((a,r)=>a+(+r.score||0),0)/rows.length:0).toFixed(2);
+ const goals={},levels={};e.historyTable.replaceChildren();
+ rows.slice().reverse().slice(0,20).forEach(r=>{goals[r.goal]=(goals[r.goal]||0)+1;levels["F"+r.focus]=(levels["F"+r.focus]||0)+1;const tr=document.createElement("tr");[new Date(r.timestamp).toLocaleString(),r.goal,r.focus,r.durationMin+" min",Number(r.score).toFixed(2)].forEach(value=>{const td=document.createElement("td");td.textContent=String(value);tr.append(td)});e.historyTable.append(tr)});
+ chart(e.goalChart,"Sessions by goal",goals);chart(e.focusChart,"Sessions by focus",levels);
+}
+function recommend(){
+ const goal=e.goal.value,stress=clamp(e.stress.value,0,1),fatigue=clamp(e.fatigue.value,0,1),available=clamp(e.timeAvailableMin.value,10,30);
+ let n=10,minutes=available,reason="Calm session selected.";
+ if(goal==="focus"){n=3+Math.round((1-fatigue)*4);minutes=Math.min(15,available);reason="Attentional session selected.";}
+ if(["sleep","recovery","deep_relaxation"].includes(goal)){n=10+Math.round(fatigue*5);minutes=Math.max(20,available);reason="Relaxation session selected.";}
+ if(goal==="insight"){n=12+Math.round((1-stress)*7);minutes=Math.max(20,available);reason="Reflective session selected.";}
+ if(stress>.75){n=Math.min(n,12);reason+=" Stress-limited depth."}
+ if(available<15){n=Math.min(n,10);minutes=available;reason+=" Short-session adjustment."}
+ e.focusLevel.value=String(n);e.sessionMinutes.value=String(clamp(minutes,10,30));e.speechMode.value=goal==="focus"?"minimal":"guided";e.modDepth.value=goal==="focus"?"1.2":"2.2";e.reasonText.textContent=reason;refresh();
+}
+function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;a.textContent="Download "+name;e.downloadArea.replaceChildren(a);setTimeout(()=>URL.revokeObjectURL(url),600000);}
+function saveOutcome(){const rows=history();rows.push({timestamp:new Date().toISOString(),goal:e.goal.value,focus:+e.focusLevel.value,durationMin:+e.sessionMinutes.value,score:+e.sessionScore.value,reason:e.reasonText.textContent});saveHistory(rows);refresh();status("Outcome saved on this device.")}
+function syncCfg(){return json("focus_auth_cfg",{});}
+function saveCfg(){const url=e.supabaseUrl.value.trim().replace(/\/$/,""),anon=e.supabaseKey.value.trim();if(!/^https:\/\//.test(url)){status("Use an HTTPS Supabase project URL.",true);return;}localStorage.setItem("focus_auth_cfg",JSON.stringify({url,key:anon}));status("Public Supabase configuration saved. Never enter a service-role key.")}
+async function request(path,method="GET",data,authenticated=true,attempt=0){
+ const cfg=syncCfg();if(!cfg.url||!cfg.key)throw Error("Configure Supabase URL and public anon key.");
+ let session=getSession();if(authenticated&&session&&session.expires_at&&Date.now()/1000>session.expires_at-60)session=await refreshToken();
+ const headers={apikey:cfg.key,"Content-Type":"application/json"};if(authenticated){if(!session?.access_token)throw Error("Sign in first.");headers.Authorization="Bearer "+session.access_token}
+ if(path.includes("/rest/v1/")&&method==="POST")headers.Prefer="resolution=merge-duplicates,return=minimal";
+ const resp=await fetch(cfg.url+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data)});
+ if(resp.status===401&&authenticated&&attempt===0){await refreshToken();return request(path,method,data,true,1)}
+ if(!resp.ok)throw Error((await resp.text()).slice(0,240));
+ const body=await resp.text();return body?JSON.parse(body):null;
+}
+async function refreshToken(){
+ const s=getSession(),cfg=syncCfg();if(!s?.refresh_token)throw Error("Session expired. Sign in again.");
+ const resp=await fetch(cfg.url+"/auth/v1/token?grant_type=refresh_token",{method:"POST",headers:{"apikey":cfg.key,"Content-Type":"application/json"},body:JSON.stringify({refresh_token:s.refresh_token})});
+ if(!resp.ok){localStorage.removeItem("focus_auth_session");authState();throw Error("Sign in again.");}
+ const next=await resp.json();localStorage.setItem("focus_auth_session",JSON.stringify(next));authState();return next;
+}
+function authState(){e.authState.textContent=getSession()?.user?.email||"signed out";}
+async function authAction(kind){
+ try{const email=e.authEmail.value.trim(),password=e.authPassword.value;if(!email||!password)throw Error("Enter email and password.");
+ const path=kind==="signup"?"/auth/v1/signup":"/auth/v1/token?grant_type=password";
+ const out=await request(path,"POST",{email,password},false);
+ if(out?.access_token)localStorage.setItem("focus_auth_session",JSON.stringify(out));
+ authState();refresh();status(kind==="signup"?"Sign-up requested; confirm your email if required.":"Signed in.");
+ }catch(err){status(String(err.message||err),true)}
+}
+async function signOut(){
+ const s=getSession();const cfg=syncCfg();if(s?.access_token&&cfg?.url)try{await fetch(cfg.url+"/auth/v1/logout",{method:"POST",headers:{apikey:cfg.key,Authorization:"Bearer "+s.access_token}})}catch{}
+ localStorage.removeItem("focus_auth_session");authState();refresh();status("Signed out.");
+}
+async function push(){
+ try{const s=getSession();if(!s?.user?.id)throw Error("Sign in first.");const rows=history().map(r=>({...r,user_id:s.user.id}));if(!rows.length){status("No local sessions to push.");return;}
+ await request("/rest/v1/focus_sessions?on_conflict=user_id,timestamp","POST",rows);status("Cloud sync: "+rows.length+" local records uploaded.");
+ }catch(err){status("Cloud push failed: "+err.message,true)}
+}
+async function pull(){
+ try{if(!getSession()?.user?.id)throw Error("Sign in first.");
+ const remote=await request("/rest/v1/focus_sessions?select=timestamp,goal,focus,durationMin,score,reason&order=timestamp.asc&limit=1000");
+ const rows=[...new Map([...history(),...remote].map(r=>[r.timestamp,r])).values()].sort((a,b)=>a.timestamp.localeCompare(b.timestamp));saveHistory(rows);refresh();status("Cloud records merged with local history.");
+ }catch(err){status("Cloud pull failed: "+err.message,true)}
+}
+function preferredMime(){if(!window.MediaRecorder)return null;const candidates=["audio/mp4;codecs=mp4a.40.2","audio/mp4","audio/webm;codecs=opus","audio/ogg;codecs=opus","audio/webm"];for(const type of candidates)if(MediaRecorder.isTypeSupported(type))return type;return "";}
+function say(){if(e.speechMode.value==="silent"||!("speechSynthesis" in window))return;const utterance=new SpeechSynthesisUtterance("Focus level "+e.focusLevel.value+". "+labels[+e.focusLevel.value-1]+". Relax and breathe steadily.");utterance.rate=e.speechMode.value==="minimal"?.88:.77;utterance.volume=clamp(e.voiceVol.value,0,1);speechSynthesis.cancel();speechSynthesis.speak(utterance);}
+function createAudio(){
+ const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error("Web Audio is unavailable.");
+ const context=new Audio(),duration=clamp(e.sessionMinutes.value,10,30)*60,level=+e.focusLevel.value;
+ const merge=context.createChannelMerger(2),compress=context.createDynamicsCompressor(),master=context.createGain(),media=context.createMediaStreamDestination();
+ compress.threshold.value=-18;compress.ratio.value=3;master.gain.setValueAtTime(0,context.currentTime);master.gain.linearRampToValueAtTime(clamp(e.masterVol.value,0,.7),context.currentTime+2);
+ merge.connect(compress).connect(master);master.connect(context.destination);master.connect(media);
+ const osc=[],stoppers=[];
+ function tone(base,gain,scale){const left=context.createOscillator(),right=context.createOscillator(),gl=context.createGain(),gr=context.createGain();
+ left.frequency.value=base;right.frequency.setValueAtTime(base+b0(level),context.currentTime);right.frequency.linearRampToValueAtTime(base+b1(level),context.currentTime+duration);
+ gl.gain.value=gain;gr.gain.value=gain;left.connect(gl).connect(merge,0,0);right.connect(gr).connect(merge,0,1);
+ const lfo=context.createOscillator(),depth=context.createGain();lfo.frequency.value=.045;depth.gain.value=Math.min(+e.modDepth.value,b1(level)*.6)*scale;lfo.connect(depth).connect(right.frequency);
+ osc.push(left,right,lfo);}
+ const harmonic=clamp(e.harmonicMix.value,0,1);tone(90,.14,1);tone(180,.09*harmonic,.65);tone(360,.05*harmonic,.4);
+ const buffer=context.createBuffer(2,context.sampleRate*2,context.sampleRate);for(let ch=0;ch<2;ch++){const data=buffer.getChannelData(ch);for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*.32}
+ const noise=context.createBufferSource(),low=context.createBiquadFilter(),high=context.createBiquadFilter(),volume=context.createGain(),split=context.createChannelSplitter(2);
+ noise.buffer=buffer;noise.loop=true;low.type="lowpass";low.frequency.value=1200;high.type="highpass";high.frequency.value=60;volume.gain.value=clamp(e.noiseVol.value,0,.5);
+ noise.connect(low).connect(high).connect(volume).connect(split);split.connect(merge,0,0);split.connect(merge,1,1);osc.push(noise);
+ const all={context,duration,osc,media,timer:null,started:0,level,stopping:false};
+ osc.forEach(x=>x.start());return all;
+}
+function updateControls(){const active=!!running;e.startBtn.disabled=active;e.pauseBtn.disabled=!active||running.context.state==="suspended";e.resumeBtn.disabled=!active||running.context.state!=="suspended";e.stopBtn.disabled=!active;}
+async function start(){
+ if(running)return;try{
+ lastBlob=null;parts=[];lastLevel=+e.focusLevel.value;e.downloadArea.replaceChildren();
+ const session=createAudio();running=session;await session.context.resume();
+ const mime=preferredMime();lastMime=mime||"";recorder=null;
+ if(window.MediaRecorder)try{recorder=new MediaRecorder(session.media.stream,mime?{mimeType:mime}:undefined);recorder.ondataavailable=x=>{if(x.data?.size)parts.push(x.data)};recorder.start(1000);}catch(err){recorder=null;}
+ say();session.started=session.context.currentTime;session.timer=setInterval(()=>{if(running!==session)return;const rem=Math.max(0,session.duration-(session.context.currentTime-session.started));e.timer.textContent=fmt(rem);if(rem<=0)stop()},250);
+ updateControls();status(recorder?"Playing and recording.":"Playing. Recording is unavailable.");
+ }catch(err){status("Audio start failed: "+err.message,true);if(running)await stop()}
+}
+async function pause(){if(!running)return;try{if(recorder?.state==="recording")recorder.pause();await running.context.suspend();if(window.speechSynthesis)speechSynthesis.cancel();updateControls();status("Paused.")}catch(err){status(err.message,true)}}
+async function resume(){if(!running)return;try{await running.context.resume();if(recorder?.state==="paused")recorder.resume();updateControls();status("Playing.")}catch(err){status(err.message,true)}}
+async function stop(){
+ if(!running||running.stopping)return;const session=running;session.stopping=true;clearInterval(session.timer);
+ if(window.speechSynthesis)speechSynthesis.cancel();
+ if(recorder&&recorder.state!=="inactive")try{await new Promise(resolve=>{const timeout=setTimeout(resolve,2000);recorder.addEventListener("stop",()=>{clearTimeout(timeout);resolve()},{once:true});recorder.stop()})}catch{}
+ const type=recorder?.mimeType||lastMime||"audio/webm";lastBlob=parts.length?new Blob(parts,{type}):null;lastMime=type;
+ session.osc.forEach(n=>{try{n.stop()}catch{}});try{await session.context.close()}catch{}
+ running=null;recorder=null;updateControls();refresh();status(lastBlob?"Stopped. Audio ready to export.":"Stopped. No recorded audio on this browser.");
+}
+function exportAudio(){if(running){status("Stop the current session before exporting.",true);return}if(!lastBlob){status("No recording available. Start and stop a session first.",true);return}
+ const ext=lastMime.includes("mp4")?"m4a":lastMime.includes("ogg")?"ogg":lastMime.includes("webm")?"webm":"audio";
+ download(lastBlob,"focus_"+String(lastLevel).padStart(2,"0")+"."+ext);
+}
+window.addEventListener("beforeinstallprompt",event=>{event.preventDefault();promptEvent=event});
+e.installBtn.addEventListener("click",async()=>{if(promptEvent){await promptEvent.prompt();promptEvent=null}else status("On iPhone, open in Safari and choose Share → Add to Home Screen.")});
+const handlers={recommendBtn:recommend,saveOutcomeBtn:saveOutcome,exportHistoryBtn:()=>download(new Blob([JSON.stringify(history(),null,2)],{type:"application/json"}),"focus-history.json"),clearHistoryBtn:()=>{localStorage.removeItem(key());refresh();status("Local history cleared.")},saveSyncConfigBtn:saveCfg,signUpBtn:()=>authAction("signup"),signInBtn:()=>authAction("signin"),signOutBtn:signOut,pushCloudBtn:push,pullCloudBtn:pull,startBtn:start,pauseBtn:pause,resumeBtn:resume,stopBtn:stop,exportBtn:exportAudio};
+Object.entries(handlers).forEach(([id,fn])=>e[id].addEventListener("click",fn));
+e.focusLevel.addEventListener("change",()=>{if(!running)refresh()});e.sessionMinutes.addEventListener("change",()=>{if(!running)refresh()});
+const cfg=syncCfg();e.supabaseUrl.value=cfg.url||"";e.supabaseKey.value=cfg.key||"";
+authState();recommend();refresh();updateControls();
+if("serviceWorker" in navigator)navigator.serviceWorker.register("./sw.js").catch(()=>{});
+})();
