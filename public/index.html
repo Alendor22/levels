@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<meta name="theme-color" content="#0b1020" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="FocusAuth" />
+<link rel="manifest" href="manifest.json" />
+<link rel="apple-touch-icon" href="icon-180.png" />
+<link rel="icon" type="image/svg+xml" href="favicon.svg" />
+<title>Focus Audio — Auth Sync</title>
+<style>
+:root{--bg:#0b1020;--panel:#141b34;--text:#f4f7ff;--muted:#9ba8cc;--line:#283457;--accent:#8ab4ff;--ok:#7ad593;--warn:#ffd166}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:linear-gradient(180deg,#0b1020,#101731 50%,#0d1224);color:var(--text)}
+.wrap{max-width:1180px;margin:0 auto;padding:18px 16px 36px}.grid{display:grid;grid-template-columns:1.05fr .95fr;gap:16px}@media(max-width:920px){.grid{grid-template-columns:1fr}}
+.card{background:rgba(20,27,52,.94);border:1px solid var(--line);border-radius:18px;padding:16px}.row{display:grid;gap:10px;margin-bottom:14px}.row.inline{grid-template-columns:1fr 1fr}@media(max-width:640px){.row.inline{grid-template-columns:1fr}}
+label{display:block;margin-bottom:6px;color:var(--muted);font-size:.92rem}select,input[type="number"],input[type="range"],input[type="text"],input[type="password"],input[type="email"]{width:100%}
+select,input[type="number"],input[type="text"],input[type="password"],input[type="email"]{background:#0d1430;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:1rem}
+input[type="range"]{accent-color:var(--accent)}button{appearance:none;border:1px solid var(--line);background:#0d1430;color:var(--text);border-radius:12px;padding:12px 14px;font-size:1rem;cursor:pointer}
+button.primary{background:#1a295a;border-color:#3551a4}.actions{display:flex;gap:8px;flex-wrap:wrap}.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.stat{padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#0d1430}
+.stat b{display:block;color:var(--muted);font-size:.82rem;margin-bottom:4px}.timer{font-size:2rem;font-variant-numeric:tabular-nums}.status{min-height:1.3em;margin-top:8px;color:var(--muted)}
+.brand{display:flex;gap:12px;align-items:center;margin-bottom:12px}.brand img{width:42px;height:42px;border-radius:12px}.ok{color:var(--ok)}.small{font-size:.88rem;color:var(--muted);line-height:1.45}
+canvas{width:100%;height:220px;background:#0d1430;border:1px solid var(--line);border-radius:12px}.charts{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:640px){.charts{grid-template-columns:1fr}}
+table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="brand"><img src="icon-192.png" alt=""><div><h1>Focus Audio — Auth Sync</h1><div class="small">Authenticated Supabase sync, local analytics, real-time audio engine, and browser export.</div></div></div>
+
+<section class="card" style="margin-bottom:16px">
+  <div class="row inline">
+    <div><label for="supabaseUrl">Supabase URL</label><input id="supabaseUrl" type="text" placeholder="https://PROJECT.supabase.co"></div>
+    <div><label for="supabaseKey">Supabase anon key</label><input id="supabaseKey" type="password" placeholder="anon key"></div>
+  </div>
+  <div class="row inline">
+    <div><label for="authEmail">Email</label><input id="authEmail" type="email" placeholder="you@example.com"></div>
+    <div><label for="authPassword">Password</label><input id="authPassword" type="password" placeholder="password"></div>
+  </div>
+  <div class="actions">
+    <button id="saveSyncConfigBtn">Save config</button>
+    <button id="signUpBtn">Sign up</button>
+    <button id="signInBtn">Sign in</button>
+    <button id="signOutBtn">Sign out</button>
+    <button id="pushCloudBtn">Push local to cloud</button>
+    <button id="pullCloudBtn">Pull cloud to local</button>
+  </div>
+</section>
+
+<div class="grid">
+<section class="card">
+  <div class="row inline">
+    <div><label for="goal">Goal</label><select id="goal"><option value="calm">Calm</option><option value="focus">Focus</option><option value="sleep">Sleep</option><option value="recovery">Recovery</option><option value="deep_relaxation">Deep relaxation</option><option value="insight">Insight</option></select></div>
+    <div><label for="timeAvailableMin">Time available</label><input id="timeAvailableMin" type="number" min="10" max="30" value="20"></div>
+  </div>
+  <div class="row inline">
+    <div><label for="stress">Stress</label><input id="stress" type="range" min="0" max="1" step="0.01" value="0.50"></div>
+    <div><label for="fatigue">Fatigue</label><input id="fatigue" type="range" min="0" max="1" step="0.01" value="0.50"></div>
+  </div>
+  <div class="actions" style="margin-bottom:14px"><button id="recommendBtn" class="primary">Recommend session</button></div>
+  <div class="row inline">
+    <div><label for="focusLevel">Focus level</label><select id="focusLevel"></select></div>
+    <div><label for="sessionMinutes">Session length</label><input id="sessionMinutes" type="number" min="10" max="30" value="20"></div>
+  </div>
+  <div class="row inline">
+    <div><label for="masterVol">Master volume</label><input id="masterVol" type="range" min="0" max="1" step="0.01" value="0.42"></div>
+    <div><label for="noiseVol">Noise blend</label><input id="noiseVol" type="range" min="0" max="0.5" step="0.005" value="0.08"></div>
+  </div>
+  <div class="row inline">
+    <div><label for="voiceVol">Narration volume</label><input id="voiceVol" type="range" min="0" max="1" step="0.01" value="0.78"></div>
+    <div><label for="modDepth">Modulation depth</label><input id="modDepth" type="range" min="0" max="8" step="0.1" value="2.2"></div>
+  </div>
+  <div class="row inline">
+    <div><label for="harmonicMix">Harmonic mix</label><input id="harmonicMix" type="range" min="0" max="1" step="0.01" value="0.72"></div>
+    <div><label for="speechMode">Narration mode</label><select id="speechMode"><option value="minimal">Minimal</option><option value="guided" selected>Guided</option><option value="silent">Silent</option></select></div>
+  </div>
+  <div class="actions">
+    <button id="installBtn">Install app</button>
+    <button id="startBtn" class="primary">Start session</button>
+    <button id="pauseBtn" disabled>Pause</button>
+    <button id="resumeBtn" disabled>Resume</button>
+    <button id="stopBtn" disabled>Stop</button>
+    <button id="exportBtn">Export session</button>
+  </div>
+  <div class="status" id="status">Idle.</div>
+</section>
+
+<aside class="card">
+  <div class="timer" id="timer">20:00</div>
+  <div class="stats" style="margin-top:12px">
+    <div class="stat"><b>Beat range</b><span id="beatRange">—</span></div>
+    <div class="stat"><b>State label</b><span id="stateLabel">—</span></div>
+    <div class="stat"><b>Reason</b><span id="reasonText">—</span></div>
+    <div class="stat"><b>Auth</b><span id="authState">signed out</span></div>
+    <div class="stat"><b>Average score</b><span id="avgScore">0.00</span></div>
+    <div class="stat"><b>Total sessions</b><span id="totalSessions">0</span></div>
+  </div>
+  <div class="row" style="margin-top:14px">
+    <label for="sessionScore">After session: subjective score</label>
+    <input id="sessionScore" type="range" min="0" max="1" step="0.01" value="0.75">
+    <div class="actions">
+      <button id="saveOutcomeBtn">Save outcome</button>
+      <button id="exportHistoryBtn">Export history JSON</button>
+      <button id="clearHistoryBtn">Clear history</button>
+    </div>
+  </div>
+  <div class="small" id="downloadArea"></div>
+</aside>
+</div>
+
+<section class="card" style="margin-top:16px">
+  <div class="charts">
+    <canvas id="goalChart" width="460" height="220"></canvas>
+    <canvas id="focusChart" width="460" height="220"></canvas>
+  </div>
+  <div style="margin-top:14px;overflow:auto;max-height:280px">
+    <table>
+      <thead><tr><th>When</th><th>Goal</th><th>Focus</th><th>Duration</th><th>Score</th></tr></thead>
+      <tbody id="historyTable"></tbody>
+    </table>
+  </div>
+</section>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
