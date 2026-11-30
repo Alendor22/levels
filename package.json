@@ -6,5 +6,8 @@
   "scripts": {
     "dev": "python3 -m http.server 8080 --bind 127.0.0.1 --directory public",
     "test": "node --check public/app.js && node --check public/sw.js && node --check skills/audio/engine.js && node --check skills/orchestrator/orchestrator.js"
+  },
+  "dependencies": {
+    "@vercel/blob": "^2.6.1"
   }
 }
