@@ -92,8 +92,8 @@ function speakNarration(message){
  if(!("speechSynthesis" in window)){voiceStatus.textContent="Speech synthesis unavailable on this browser.";return;}
  const synth=window.speechSynthesis;
  const utterance=new SpeechSynthesisUtterance(message);
- utterance.lang="en-US";utterance.rate=.82;utterance.volume=clamp(e.voiceVol.value,0,1);
- const voices=synth.getVoices();const voice=voices.find(v=>v.lang==="en-US"&&v.localService)||voices.find(v=>v.lang.startsWith("en"));if(voice)utterance.voice=voice;
+ utterance.lang="en-US";utterance.rate=.88;utterance.pitch=.94;utterance.volume=clamp(e.voiceVol.value,0,1);
+ const voices=synth.getVoices();const voice=voices.find(v=>v.lang.startsWith("en")&&/premium|enhanced|natural|siri/i.test(v.name))||voices.find(v=>v.lang==="en-US"&&v.localService)||voices.find(v=>v.lang.startsWith("en"));if(voice)utterance.voice=voice;
  activeUtterance=utterance;voiceStatus.textContent="Narration requested.";
  utterance.onstart=()=>{voiceStatus.textContent="Narrating: "+message;};
  utterance.onend=()=>{voiceStatus.textContent="Narration complete; next cue will follow.";if(activeUtterance===utterance)activeUtterance=null;};
@@ -132,12 +132,23 @@ function createAudio(){
   osc.push(left,right,lfo,trem);
  }
  const harmonic=clamp(e.harmonicMix.value,0,1);
- tone(base,.12,1,wave);tone(base*r2,.075*harmonic,.65,"sine");tone(base*r3,.045*harmonic,.4,level%4===0?"triangle":"sine");
- const buffer=context.createBuffer(2,context.sampleRate*4,context.sampleRate);
- for(let ch=0;ch<2;ch++){const data=buffer.getChannelData(ch);let brown=0,pink=0;for(let i=0;i<data.length;i++){const white=Math.random()*2-1;brown=(brown+.02*white)/1.02;pink=.92*pink+.08*white;data[i]=color==="brown"?brown*1.8:color==="pink"?pink*.8:white*.25;}}
- const noise=context.createBufferSource(),low=context.createBiquadFilter(),high=context.createBiquadFilter(),volume=context.createGain(),split=context.createChannelSplitter(2);
- noise.buffer=buffer;noise.loop=true;low.type="lowpass";low.frequency.value=cutoff;high.type="highpass";high.frequency.value=level<10?100:35;volume.gain.value=clamp(e.noiseVol.value,0,.5);
- noise.connect(low).connect(high).connect(volume).connect(split);split.connect(merge,0,0);split.connect(merge,1,1);osc.push(noise);
+ tone(base,.025,1,"sine");tone(base*r2,.012*harmonic,.65,"sine");tone(base*r3,.006*harmonic,.4,"sine");
+ const palette=["white","pink","brown","green","grey","blue","violet"];
+ const primary=[3,1,4,0,3,1,2,3,4,2,1,3,4,2,2,3,1,4,3,2,4,2,2,3,1,2,3,4,1,3,2,4,3,1,4][level-1];
+ const weights=palette.map((_,i)=>i===primary?.55:i===(primary+1)%5?.23:i===(primary+3)%5?.14:i<5?.035:.005);
+ const noiseMix=context.createGain();noiseMix.gain.value=clamp(e.noiseVol.value,0,.5)*1.5;
+ const split=context.createChannelSplitter(2);noiseMix.connect(split);split.connect(merge,0,0);split.connect(merge,1,1);
+ for(let k=0;k<palette.length;k++){
+ const buffer=context.createBuffer(2,context.sampleRate*8,context.sampleRate);
+ for(let ch=0;ch<2;ch++){const data=buffer.getChannelData(ch);let b0p=0,b1p=0,b2p=0,b3p=0,b4p=0,b5p=0,b6p=0,brown=0,prev=0,prev2=0;
+ for(let i=0;i<data.length;i++){const w=Math.random()*2-1;b0p=.99886*b0p+w*.0555179;b1p=.99332*b1p+w*.0750759;b2p=.969*b2p+w*.153852;b3p=.8665*b3p+w*.3104856;b4p=.55*b4p+w*.5329522;b5p=-.7616*b5p-w*.016898;const pink=(b0p+b1p+b2p+b3p+b4p+b5p+b6p+w*.5362)*.11;b6p=w*.115926;brown=(brown+.02*w)/1.02;
+ data[i]=k===1?pink:k===2?brown*3.5:k===3?pink:k===4?w*.25+pink*.45:k===5?(w-prev)*.2:k===6?(w-2*prev+prev2)*.12:w*.35;prev2=prev;prev=w;}
+ let rms=Math.sqrt(data.reduce((sum,v)=>sum+v*v,0)/data.length)||1;for(let i=0;i<data.length;i++){const edge=Math.min(1,i/512,(data.length-1-i)/512);data[i]=data[i]*.18/rms*edge;}
+ }
+ const src=context.createBufferSource(),filter=context.createBiquadFilter(),gain=context.createGain();src.buffer=buffer;src.loop=true;filter.type=k===3?"bandpass":k===4?"lowshelf":"lowpass";filter.frequency.value=k===3?500:k===4?220:k>=5?3200:Math.max(650,cutoff);filter.Q.value=.55;if(k===4)filter.gain.value=5;
+ gain.gain.value=weights[k];src.connect(filter).connect(gain).connect(noiseMix);osc.push(src);
+ const drift=context.createOscillator(),depth=context.createGain();drift.frequency.value=.025+k*.007;depth.gain.value=weights[k]*.18;drift.connect(depth).connect(gain.gain);osc.push(drift);
+ }
  const target=clamp(e.masterVol.value,0,.7);master.gain.cancelScheduledValues(now);master.gain.setValueAtTime(0,now);master.gain.linearRampToValueAtTime(target,now+3);master.gain.setValueAtTime(target,now+duration-8);master.gain.linearRampToValueAtTime(0,now+duration);
  const all={context,duration,osc,media,timer:null,started:0,level,stopping:false};
  osc.forEach(x=>x.start());return all;
