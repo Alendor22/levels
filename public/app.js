@@ -85,7 +85,17 @@ async function pull(){
  }catch(err){status("Cloud pull failed: "+err.message,true)}
 }
 function preferredMime(){if(!window.MediaRecorder)return null;const candidates=["audio/mp4;codecs=mp4a.40.2","audio/mp4","audio/webm;codecs=opus","audio/ogg;codecs=opus","audio/webm"];for(const type of candidates)if(MediaRecorder.isTypeSupported(type))return type;return "";}
-function say(){if(e.speechMode.value==="silent"||!("speechSynthesis" in window))return;const utterance=new SpeechSynthesisUtterance("Focus level "+e.focusLevel.value+". "+labels[+e.focusLevel.value-1]+". Relax and breathe steadily.");utterance.rate=e.speechMode.value==="minimal"?.88:.77;utterance.volume=clamp(e.voiceVol.value,0,1);speechSynthesis.cancel();speechSynthesis.speak(utterance);}
+const narrativeCues=["Notice the room around you and the contact of your feet.","Release your jaw and let your shoulders settle.","Choose one point of attention and gently return to it.","Allow passing thoughts to remain in the background.","Notice sensations without needing to interpret them.","Let each muscle group soften in turn.","Follow the natural rhythm of your breathing.","Observe thoughts as they arrive and depart.","Notice the boundary between alertness and relaxation.","Allow your body to rest while maintaining gentle awareness.","Notice the space between successive thoughts.","Imagine your attention widening beyond a single point.","Maintain a relaxed and steady field of attention.","Observe sensations without holding onto them.","Set aside the need to measure passing time.","Rest with the quiet between sounds.","Imagine a simple shape and observe its changing details.","Bring to mind a moment of kindness or gratitude.","Notice impressions without treating them as facts.","Imagine moving gently between two familiar landscapes.","Picture a bridge and observe its details.","Imagine returning slowly to a familiar resting place.","Observe a symbolic landscape without assigning it meaning.","Consider a familiar belief with curiosity.","Imagine an alternative perspective on a familiar idea.","Allow a difficult thought to pass without pursuing it.","Imagine a comfortable place where you can rest.","Notice how different sensations fit into one experience.","Rest attention on a question without forcing an answer.","Imagine a symbol and allow its meaning to remain open.","Picture a wide open landscape.","Allow attention to settle into quiet observation.","Imagine viewing a familiar scene from another perspective.","Notice the relationship between sounds, breath and sensation.","Rest with an open field of attention without pursuing any particular thought."];
+function narrativeTick(session,elapsed){
+ if(e.speechMode.value==="silent"||!("speechSynthesis" in window))return;
+ const cue=narrativeCues[session.level-1], guided=e.speechMode.value==="guided";
+ const schedule=[[0,"Focus level "+session.level+". "+labels[session.level-1]+". Settle into a comfortable position. Keep your breathing natural."],[.08,"Notice the support beneath your body. "+cue],[.20,cue+" There is no need to force an experience."],[.34,"If your attention wanders, gently return to the sound. "+cue],[.48,"Allow a period of quiet observation."],[.62,cue+" Remain comfortable and aware of your surroundings."],[.76,"Let the sounds remain in the background. Notice your breathing."],[.90,"Begin returning your attention to your surroundings. Notice the contact of your body with the surface beneath you."],[.96,"Gently move your fingers and toes. Open your eyes when comfortable. Take your time before standing."]];
+ const selected=guided?schedule:schedule.filter((_,i)=>[0,7,8].includes(i));
+ const index=selected.findLastIndex(([fraction])=>elapsed>=fraction*session.duration);
+ if(index<0||index<= (session.lastNarration??-1))return;
+ session.lastNarration=index;
+ const utterance=new SpeechSynthesisUtterance(selected[index][1]);utterance.lang="en-US";utterance.rate=.82;utterance.volume=clamp(e.voiceVol.value,0,1);speechSynthesis.cancel();speechSynthesis.speak(utterance);
+}
 function createAudio(){
  const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error("Web Audio is unavailable.");
  const context=new Audio(),duration=clamp(e.sessionMinutes.value,10,30)*60,level=+e.focusLevel.value;
@@ -123,7 +133,7 @@ async function start(){
  const session=createAudio();running=session;await session.context.resume();
  const mime=preferredMime();lastMime=mime||"";recorder=null;
  if(window.MediaRecorder)try{recorder=new MediaRecorder(session.media.stream,mime?{mimeType:mime}:undefined);recorder.ondataavailable=x=>{if(x.data?.size)parts.push(x.data)};recorder.start(1000);}catch(err){recorder=null;}
- say();session.started=session.context.currentTime;session.timer=setInterval(()=>{if(running!==session)return;const rem=Math.max(0,session.duration-(session.context.currentTime-session.started));e.timer.textContent=fmt(rem);if(rem<=0)stop()},250);
+ session.started=session.context.currentTime;narrativeTick(session,0);session.timer=setInterval(()=>{if(running!==session)return;const rem=Math.max(0,session.duration-(session.context.currentTime-session.started));e.timer.textContent=fmt(rem);if(session.context.state==="running"&&rem>0)narrativeTick(session,session.duration-rem);if(rem<=0)stop()},250);
  updateControls();status(recorder?"Playing and recording.":"Playing. Recording is unavailable.");
  }catch(err){status("Audio start failed: "+err.message,true);if(running)await stop()}
 }
