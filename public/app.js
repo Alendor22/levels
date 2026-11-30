@@ -86,15 +86,31 @@ async function pull(){
 }
 function preferredMime(){if(!window.MediaRecorder)return null;const candidates=["audio/mp4;codecs=mp4a.40.2","audio/mp4","audio/webm;codecs=opus","audio/ogg;codecs=opus","audio/webm"];for(const type of candidates)if(MediaRecorder.isTypeSupported(type))return type;return "";}
 const narrativeCues=["Notice the room around you and the contact of your feet.","Release your jaw and let your shoulders settle.","Choose one point of attention and gently return to it.","Allow passing thoughts to remain in the background.","Notice sensations without needing to interpret them.","Let each muscle group soften in turn.","Follow the natural rhythm of your breathing.","Observe thoughts as they arrive and depart.","Notice the boundary between alertness and relaxation.","Allow your body to rest while maintaining gentle awareness.","Notice the space between successive thoughts.","Imagine your attention widening beyond a single point.","Maintain a relaxed and steady field of attention.","Observe sensations without holding onto them.","Set aside the need to measure passing time.","Rest with the quiet between sounds.","Imagine a simple shape and observe its changing details.","Bring to mind a moment of kindness or gratitude.","Notice impressions without treating them as facts.","Imagine moving gently between two familiar landscapes.","Picture a bridge and observe its details.","Imagine returning slowly to a familiar resting place.","Observe a symbolic landscape without assigning it meaning.","Consider a familiar belief with curiosity.","Imagine an alternative perspective on a familiar idea.","Allow a difficult thought to pass without pursuing it.","Imagine a comfortable place where you can rest.","Notice how different sensations fit into one experience.","Rest attention on a question without forcing an answer.","Imagine a symbol and allow its meaning to remain open.","Picture a wide open landscape.","Allow attention to settle into quiet observation.","Imagine viewing a familiar scene from another perspective.","Notice the relationship between sounds, breath and sensation.","Rest with an open field of attention without pursuing any particular thought."];
+let activeUtterance=null;
+const voiceStatus=document.createElement("div");voiceStatus.setAttribute("role","status");voiceStatus.style.marginTop="8px";e.status.after(voiceStatus);
+function speakNarration(message){
+ if(!("speechSynthesis" in window)){voiceStatus.textContent="Speech synthesis unavailable on this browser.";return;}
+ const synth=window.speechSynthesis;
+ const utterance=new SpeechSynthesisUtterance(message);
+ utterance.lang="en-US";utterance.rate=.82;utterance.volume=clamp(e.voiceVol.value,0,1);
+ const voices=synth.getVoices();const voice=voices.find(v=>v.lang==="en-US"&&v.localService)||voices.find(v=>v.lang.startsWith("en"));if(voice)utterance.voice=voice;
+ activeUtterance=utterance;voiceStatus.textContent="Narration requested.";
+ utterance.onstart=()=>{voiceStatus.textContent="Narrating: "+message;};
+ utterance.onend=()=>{voiceStatus.textContent="Narration complete; next cue will follow.";if(activeUtterance===utterance)activeUtterance=null;};
+ utterance.onerror=event=>{if(activeUtterance===utterance){voiceStatus.textContent="Narration error: "+event.error+". Tap Test narration to retry.";activeUtterance=null;}};
+ try{synth.resume();synth.speak(utterance);}catch(err){voiceStatus.textContent="Narration unavailable: "+err.message;}
+}
+const testVoice=document.createElement("button");testVoice.type="button";testVoice.textContent="Test narration";e.startBtn.after(testVoice);testVoice.addEventListener("click",()=>{if("speechSynthesis" in window)window.speechSynthesis.cancel();speakNarration("This is the Levels guided narration test. You should hear this voice clearly.");});
+if("speechSynthesis" in window)window.speechSynthesis.getVoices();
 function narrativeTick(session,elapsed){
  if(e.speechMode.value==="silent"||!("speechSynthesis" in window))return;
  const cue=narrativeCues[session.level-1], guided=e.speechMode.value==="guided";
  const schedule=[[0,"Focus level "+session.level+". "+labels[session.level-1]+". Settle into a comfortable position. Keep your breathing natural."],[.08,"Notice the support beneath your body. "+cue],[.20,cue+" There is no need to force an experience."],[.34,"If your attention wanders, gently return to the sound. "+cue],[.48,"Allow a period of quiet observation."],[.62,cue+" Remain comfortable and aware of your surroundings."],[.76,"Let the sounds remain in the background. Notice your breathing."],[.90,"Begin returning your attention to your surroundings. Notice the contact of your body with the surface beneath you."],[.96,"Gently move your fingers and toes. Open your eyes when comfortable. Take your time before standing."]];
  const selected=guided?schedule:schedule.filter((_,i)=>[0,7,8].includes(i));
- const index=selected.findLastIndex(([fraction])=>elapsed>=fraction*session.duration);
+ let index=-1;for(let i=0;i<selected.length;i++)if(elapsed>=selected[i][0]*session.duration)index=i;
  if(index<0||index<= (session.lastNarration??-1))return;
  session.lastNarration=index;
- const utterance=new SpeechSynthesisUtterance(selected[index][1]);utterance.lang="en-US";utterance.rate=.82;utterance.volume=clamp(e.voiceVol.value,0,1);speechSynthesis.cancel();speechSynthesis.speak(utterance);
+ speakNarration(selected[index][1]);
 }
 function createAudio(){
  const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error("Web Audio is unavailable.");
@@ -130,10 +146,10 @@ function updateControls(){const active=!!running;e.startBtn.disabled=active;e.pa
 async function start(){
  if(running)return;try{
  lastBlob=null;parts=[];lastLevel=+e.focusLevel.value;e.downloadArea.replaceChildren();
- const session=createAudio();running=session;await session.context.resume();
+ const session=createAudio();running=session;const resumed=session.context.resume();narrativeTick(session,0);await resumed;
  const mime=preferredMime();lastMime=mime||"";recorder=null;
  if(window.MediaRecorder)try{recorder=new MediaRecorder(session.media.stream,mime?{mimeType:mime}:undefined);recorder.ondataavailable=x=>{if(x.data?.size)parts.push(x.data)};recorder.start(1000);}catch(err){recorder=null;}
- session.started=session.context.currentTime;narrativeTick(session,0);session.timer=setInterval(()=>{if(running!==session)return;const rem=Math.max(0,session.duration-(session.context.currentTime-session.started));e.timer.textContent=fmt(rem);if(session.context.state==="running"&&rem>0)narrativeTick(session,session.duration-rem);if(rem<=0)stop()},250);
+ session.started=session.context.currentTime;session.timer=setInterval(()=>{if(running!==session)return;const rem=Math.max(0,session.duration-(session.context.currentTime-session.started));e.timer.textContent=fmt(rem);if(session.context.state==="running"&&rem>0)narrativeTick(session,session.duration-rem);if(rem<=0)stop()},250);
  updateControls();status(recorder?"Playing and recording.":"Playing. Recording is unavailable.");
  }catch(err){status("Audio start failed: "+err.message,true);if(running)await stop()}
 }
