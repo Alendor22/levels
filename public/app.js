@@ -16,6 +16,7 @@ const key=()=> "focus_history:"+ (getSession()?.user?.id || "guest");
 const history=()=>json(key(),[]);
 const saveHistory=rows=>localStorage.setItem(key(),JSON.stringify(rows.slice(-300)));
 const status=(text,error=false)=>{e.status.textContent=text;e.status.style.color=error?"#ff9393":"#7ad593"};
+let sharedContext=null;const noiseCache=new Map();
 let running=null, recorder=null, parts=[], lastBlob=null, lastMime="", promptEvent=null, lastLevel=10;
 function chart(canvas,title,counts){
  const c=canvas.getContext("2d"),w=canvas.width,h=canvas.height;c.clearRect(0,0,w,h);c.fillStyle="#0d1430";c.fillRect(0,0,w,h);c.fillStyle="#f4f7ff";c.font="14px sans-serif";c.fillText(title,12,22);
@@ -87,16 +88,26 @@ async function pull(){
 function preferredMime(){if(!window.MediaRecorder)return null;const candidates=["audio/mp4;codecs=mp4a.40.2","audio/mp4","audio/webm;codecs=opus","audio/ogg;codecs=opus","audio/webm"];for(const type of candidates)if(MediaRecorder.isTypeSupported(type))return type;return "";}
 const narrativeCues=["Notice the room around you and the contact of your feet.","Release your jaw and let your shoulders settle.","Choose one point of attention and gently return to it.","Allow passing thoughts to remain in the background.","Notice sensations without needing to interpret them.","Let each muscle group soften in turn.","Follow the natural rhythm of your breathing.","Observe thoughts as they arrive and depart.","Notice the boundary between alertness and relaxation.","Allow your body to rest while maintaining gentle awareness.","Notice the space between successive thoughts.","Imagine your attention widening beyond a single point.","Maintain a relaxed and steady field of attention.","Observe sensations without holding onto them.","Set aside the need to measure passing time.","Rest with the quiet between sounds.","Imagine a simple shape and observe its changing details.","Bring to mind a moment of kindness or gratitude.","Notice impressions without treating them as facts.","Imagine moving gently between two familiar landscapes.","Picture a bridge and observe its details.","Imagine returning slowly to a familiar resting place.","Observe a symbolic landscape without assigning it meaning.","Consider a familiar belief with curiosity.","Imagine an alternative perspective on a familiar idea.","Allow a difficult thought to pass without pursuing it.","Imagine a comfortable place where you can rest.","Notice how different sensations fit into one experience.","Rest attention on a question without forcing an answer.","Imagine a symbol and allow its meaning to remain open.","Picture a wide open landscape.","Allow attention to settle into quiet observation.","Imagine viewing a familiar scene from another perspective.","Notice the relationship between sounds, breath and sensation.","Rest with an open field of attention without pursuing any particular thought."];
 const voiceStatus=document.createElement("div");voiceStatus.setAttribute("role","status");e.status.after(voiceStatus);
-const admin=document.createElement("input");admin.type="password";admin.placeholder="Administrator password (Onyx preview)";admin.autocomplete="off";e.startBtn.before(admin);
+const admin=new URLSearchParams(location.search).has("admin")?document.createElement("input"):null;if(admin){admin.type="password";admin.placeholder="Administrator password (Onyx preview)";admin.autocomplete="off";e.startBtn.before(admin);}
 const cueTimes=[0,.08,.20,.34,.48,.62,.76,.90,.96];
 async function preloadNarration(session,password){const indices=session.mode==="guided"?[0,1,2,3,4,5,6,7,8]:[0,7,8];const buffers=await Promise.all(indices.map(async i=>{const path="narration/approved/focus-"+String(session.level).padStart(2,"0")+"-"+String(i+1).padStart(2,"0")+".mp3";const r=await fetch("/api/narration-manager",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json",Authorization:"Bearer "+password},body:JSON.stringify({action:"playApproved",path})});if(!r.ok)throw Error("Onyx recording unavailable ("+r.status+")");return [i,await session.context.decodeAudioData(await r.arrayBuffer())]}));session.buffers=new Map(buffers)}
 function narrativeTick(session,elapsed){if(!session.buffers)return;for(const [i,buffer] of session.buffers){if(elapsed<cueTimes[i]*session.duration||session.played.has(i))continue;session.played.add(i);const ctx=session.context,source=ctx.createBufferSource();source.buffer=buffer;source.connect(session.voice);const now=ctx.currentTime;session.duck.gain.cancelScheduledValues(now);session.duck.gain.setTargetAtTime(.30,now,.15);session.duck.gain.setTargetAtTime(1,now+buffer.duration,.35);source.start();voiceStatus.textContent="Onyx narration "+(i+1)+" / 9";source.onended=()=>{source.disconnect();voiceStatus.textContent="Onyx narration ready"};break}}
+function noiseBuffer(context,k){
+ const id=k+":"+context.sampleRate;if(noiseCache.has(id))return noiseCache.get(id);
+ const buffer=context.createBuffer(2,context.sampleRate*8,context.sampleRate);
+ for(let ch=0;ch<2;ch++){const data=buffer.getChannelData(ch);let b0p=0,b1p=0,b2p=0,b3p=0,b4p=0,b5p=0,b6p=0,brown=0,prev=0,prev2=0;
+ for(let i=0;i<data.length;i++){const w=Math.random()*2-1;b0p=.99886*b0p+w*.0555179;b1p=.99332*b1p+w*.0750759;b2p=.969*b2p+w*.153852;b3p=.8665*b3p+w*.3104856;b4p=.55*b4p+w*.5329522;b5p=-.7616*b5p-w*.016898;const pink=(b0p+b1p+b2p+b3p+b4p+b5p+b6p+w*.5362)*.11;b6p=w*.115926;brown=(brown+.02*w)/1.02;
+ data[i]=k===1?pink:k===2?brown*3.5:k===3?pink:k===4?w*.25+pink*.45:k===5?(w-prev)*.2:k===6?(w-2*prev+prev2)*.12:w*.35;prev2=prev;prev=w;}
+ let sq=0;for(let i=0;i<data.length;i++)sq+=data[i]*data[i];const rms=Math.sqrt(sq/data.length)||1;for(let i=0;i<data.length;i++){const edge=Math.min(1,i/512,(data.length-1-i)/512);data[i]=data[i]*.18/rms*edge;}
+ }
+ noiseCache.set(id,buffer);return buffer;
+}
 function createAudio(){
  const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error("Web Audio is unavailable.");
- const context=new Audio(),duration=clamp(e.sessionMinutes.value,10,30)*60,level=+e.focusLevel.value;
- const merge=context.createChannelMerger(2),compress=context.createDynamicsCompressor(),master=context.createGain(),media=context.createMediaStreamDestination();
+ if(!sharedContext||sharedContext.state==="closed")sharedContext=new Audio();const context=sharedContext,duration=clamp(e.sessionMinutes.value,10,30)*60,level=+e.focusLevel.value;
+ const merge=context.createChannelMerger(2),compress=context.createDynamicsCompressor(),master=context.createGain();
  compress.threshold.value=-18;compress.ratio.value=3;master.gain.setValueAtTime(0,context.currentTime);master.gain.linearRampToValueAtTime(clamp(e.masterVol.value,0,.7),context.currentTime+2);
- const duck=context.createGain(),voice=context.createGain();voice.gain.value=clamp(e.voiceVol.value,0,1);merge.connect(duck).connect(compress).connect(master);voice.connect(master);master.connect(context.destination);master.connect(media);
+ const duck=context.createGain(),voice=context.createGain();voice.gain.value=clamp(e.voiceVol.value,0,1);merge.connect(duck).connect(compress).connect(master);voice.connect(master);master.connect(context.destination);
  const osc=[];
  const profiles=[[220,1.5,2,"sine","white",350,0.018,0.06],[196,2,3,"triangle","white",523,0.031,0.08499999999999999],[247,1.25,2.5,"sine","white",696,0.044,0.11],[174,1.333,4,"sine","pink",869,0.056999999999999995,0.135],[294,1.618,3.5,"triangle","pink",1042,0.06999999999999999,0.16],[165,2.5,2,"sine","pink",1215,0.083,0.06],[147,1.75,3,"triangle","brown",1388,0.096,0.08499999999999999],[185,1.5,2.5,"sine","brown",1561,0.109,0.11],[131,2,4,"sine","brown",1734,0.122,0.135],[110,1.25,3.5,"triangle","white",1907,0.018,0.16],[156,1.333,2,"sine","white",2080,0.031,0.06],[208,1.618,3,"triangle","white",353,0.044,0.08499999999999999],[139,2.5,2.5,"sine","pink",526,0.056999999999999995,0.11],[123,1.75,4,"sine","pink",699,0.06999999999999999,0.135],[82,1.5,3.5,"triangle","pink",872,0.083,0.16],[98,2,2,"sine","brown",1045,0.096,0.06],[117,1.25,3,"triangle","brown",1218,0.109,0.08499999999999999],[146,1.333,2.5,"sine","brown",1391,0.122,0.11],[175,1.618,4,"sine","white",1564,0.018,0.135],[104,2.5,3.5,"triangle","white",1737,0.031,0.16],[130,1.75,2,"sine","white",1910,0.044,0.06],[87,1.5,3,"triangle","pink",2083,0.056999999999999995,0.08499999999999999],[93,2,2.5,"sine","pink",356,0.06999999999999999,0.11],[112,1.25,4,"sine","pink",529,0.083,0.135],[126,1.333,3.5,"triangle","brown",702,0.096,0.16],[76,1.618,2,"sine","brown",875,0.109,0.06],[164,2.5,3,"triangle","brown",1048,0.122,0.08499999999999999],[108,1.75,2.5,"sine","white",1221,0.018,0.11],[144,1.5,4,"sine","white",1394,0.031,0.135],[192,2,3.5,"triangle","white",1567,0.044,0.16],[128,1.25,2,"sine","pink",1740,0.056999999999999995,0.06],[96,1.333,3,"triangle","pink",1913,0.06999999999999999,0.08499999999999999],[160,1.618,2.5,"sine","pink",2086,0.083,0.11],[120,2.5,4,"sine","brown",359,0.096,0.135],[180,1.75,3.5,"triangle","brown",532,0.109,0.16]];
  const [base,r2,r3,wave,color,cutoff,rate,pulse]=profiles[level-1];
@@ -118,27 +129,21 @@ function createAudio(){
  const noiseMix=context.createGain();noiseMix.gain.value=clamp(e.noiseVol.value,0,.5)*1.5;
  const split=context.createChannelSplitter(2);noiseMix.connect(split);split.connect(merge,0,0);split.connect(merge,1,1);
  for(let k=0;k<palette.length;k++){
- const buffer=context.createBuffer(2,context.sampleRate*8,context.sampleRate);
- for(let ch=0;ch<2;ch++){const data=buffer.getChannelData(ch);let b0p=0,b1p=0,b2p=0,b3p=0,b4p=0,b5p=0,b6p=0,brown=0,prev=0,prev2=0;
- for(let i=0;i<data.length;i++){const w=Math.random()*2-1;b0p=.99886*b0p+w*.0555179;b1p=.99332*b1p+w*.0750759;b2p=.969*b2p+w*.153852;b3p=.8665*b3p+w*.3104856;b4p=.55*b4p+w*.5329522;b5p=-.7616*b5p-w*.016898;const pink=(b0p+b1p+b2p+b3p+b4p+b5p+b6p+w*.5362)*.11;b6p=w*.115926;brown=(brown+.02*w)/1.02;
- data[i]=k===1?pink:k===2?brown*3.5:k===3?pink:k===4?w*.25+pink*.45:k===5?(w-prev)*.2:k===6?(w-2*prev+prev2)*.12:w*.35;prev2=prev;prev=w;}
- let rms=Math.sqrt(data.reduce((sum,v)=>sum+v*v,0)/data.length)||1;for(let i=0;i<data.length;i++){const edge=Math.min(1,i/512,(data.length-1-i)/512);data[i]=data[i]*.18/rms*edge;}
- }
+ if(weights[k]<.01)continue;const buffer=noiseBuffer(context,k);
  const src=context.createBufferSource(),filter=context.createBiquadFilter(),gain=context.createGain();src.buffer=buffer;src.loop=true;filter.type=k===3?"bandpass":k===4?"lowshelf":"lowpass";filter.frequency.value=k===3?500:k===4?220:k>=5?3200:Math.max(650,cutoff);filter.Q.value=.55;if(k===4)filter.gain.value=5;
  gain.gain.value=weights[k];src.connect(filter).connect(gain).connect(noiseMix);osc.push(src);
  const drift=context.createOscillator(),depth=context.createGain();drift.frequency.value=.025+k*.007;depth.gain.value=weights[k]*.18;drift.connect(depth).connect(gain.gain);osc.push(drift);
  }
  const target=clamp(e.masterVol.value,0,.7);master.gain.cancelScheduledValues(now);master.gain.setValueAtTime(0,now);master.gain.linearRampToValueAtTime(target,now+3);master.gain.setValueAtTime(target,now+duration-8);master.gain.linearRampToValueAtTime(0,now+duration);
- const all={context,duration,osc,media,timer:null,started:0,level,stopping:false,duck,voice,mode:e.speechMode.value,played:new Set()};
+ const all={context,duration,osc,master,timer:null,started:0,level,stopping:false,duck,voice,mode:e.speechMode.value,played:new Set()};
  osc.forEach(x=>x.start());return all;
 }
 function updateControls(){const active=!!running;e.startBtn.disabled=active;e.pauseBtn.disabled=!active||running.context.state==="suspended";e.resumeBtn.disabled=!active||running.context.state!=="suspended";e.stopBtn.disabled=!active;}
 async function start(){
  if(running)return;try{
  lastBlob=null;parts=[];lastLevel=+e.focusLevel.value;e.downloadArea.replaceChildren();
- const session=createAudio();running=session;await session.context.resume();if(session.mode!=="silent"&&admin.value){await session.context.suspend();voiceStatus.textContent="Loading approved Onyx recordings…";await preloadNarration(session,admin.value);if(running!==session)return;await session.context.resume();}else voiceStatus.textContent="Narration is available for administrator testing only.";
+ const session=createAudio();running=session;await session.context.resume();if(session.mode!=="silent"&&admin?.value){await session.context.suspend();voiceStatus.textContent="Loading approved Onyx recordings…";await preloadNarration(session,admin.value);if(running!==session)return;await session.context.resume();}else voiceStatus.textContent="Narration is available for administrator testing only.";
  const mime=preferredMime();lastMime=mime||"";recorder=null;
- if(false&&window.MediaRecorder)try{recorder=new MediaRecorder(session.media.stream,mime?{mimeType:mime}:undefined);recorder.ondataavailable=x=>{if(x.data?.size)parts.push(x.data)};recorder.start(1000);}catch(err){recorder=null;}
  session.started=session.context.currentTime;narrativeTick(session,0);session.timer=setInterval(()=>{if(running!==session)return;const rem=Math.max(0,session.duration-(session.context.currentTime-session.started));e.timer.textContent=fmt(rem);if(session.context.state==="running"&&rem>0)narrativeTick(session,session.duration-rem);if(rem<=0)stop()},250);
  updateControls();status("Playing. Audio downloads disabled.");
  }catch(err){status("Audio start failed: "+err.message,true);if(running)await stop()}
@@ -150,7 +155,7 @@ async function stop(){
  if(window.speechSynthesis)speechSynthesis.cancel();
  if(recorder&&recorder.state!=="inactive")try{await new Promise(resolve=>{const timeout=setTimeout(resolve,2000);recorder.addEventListener("stop",()=>{clearTimeout(timeout);resolve()},{once:true});recorder.stop()})}catch{}
  const type=recorder?.mimeType||lastMime||"audio/webm";lastBlob=parts.length?new Blob(parts,{type}):null;lastMime=type;
- session.osc.forEach(n=>{try{n.stop()}catch{}});try{await session.context.close()}catch{}
+ session.osc.forEach(n=>{try{n.stop()}catch{}});try{session.master.disconnect()}catch{}try{await session.context.suspend()}catch{}
  running=null;recorder=null;updateControls();refresh();status("Stopped.");
 }
 function exportAudio(){if(running){status("Stop the current session before exporting.",true);return}if(!lastBlob){status("No recording available. Start and stop a session first.",true);return}
