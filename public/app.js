@@ -86,38 +86,17 @@ async function pull(){
 }
 function preferredMime(){if(!window.MediaRecorder)return null;const candidates=["audio/mp4;codecs=mp4a.40.2","audio/mp4","audio/webm;codecs=opus","audio/ogg;codecs=opus","audio/webm"];for(const type of candidates)if(MediaRecorder.isTypeSupported(type))return type;return "";}
 const narrativeCues=["Notice the room around you and the contact of your feet.","Release your jaw and let your shoulders settle.","Choose one point of attention and gently return to it.","Allow passing thoughts to remain in the background.","Notice sensations without needing to interpret them.","Let each muscle group soften in turn.","Follow the natural rhythm of your breathing.","Observe thoughts as they arrive and depart.","Notice the boundary between alertness and relaxation.","Allow your body to rest while maintaining gentle awareness.","Notice the space between successive thoughts.","Imagine your attention widening beyond a single point.","Maintain a relaxed and steady field of attention.","Observe sensations without holding onto them.","Set aside the need to measure passing time.","Rest with the quiet between sounds.","Imagine a simple shape and observe its changing details.","Bring to mind a moment of kindness or gratitude.","Notice impressions without treating them as facts.","Imagine moving gently between two familiar landscapes.","Picture a bridge and observe its details.","Imagine returning slowly to a familiar resting place.","Observe a symbolic landscape without assigning it meaning.","Consider a familiar belief with curiosity.","Imagine an alternative perspective on a familiar idea.","Allow a difficult thought to pass without pursuing it.","Imagine a comfortable place where you can rest.","Notice how different sensations fit into one experience.","Rest attention on a question without forcing an answer.","Imagine a symbol and allow its meaning to remain open.","Picture a wide open landscape.","Allow attention to settle into quiet observation.","Imagine viewing a familiar scene from another perspective.","Notice the relationship between sounds, breath and sensation.","Rest with an open field of attention without pursuing any particular thought."];
-let activeUtterance=null;
-const voiceStatus=document.createElement("div");voiceStatus.setAttribute("role","status");voiceStatus.style.marginTop="8px";e.status.after(voiceStatus);
-function speakNarration(message){
- if(!("speechSynthesis" in window)){voiceStatus.textContent="Speech synthesis unavailable on this browser.";return;}
- const synth=window.speechSynthesis;
- const utterance=new SpeechSynthesisUtterance(message);
- utterance.lang="en-US";utterance.rate=.88;utterance.pitch=.94;utterance.volume=clamp(e.voiceVol.value,0,1);
- const voices=synth.getVoices();const voice=voices.find(v=>v.lang.startsWith("en")&&/premium|enhanced|natural|siri/i.test(v.name))||voices.find(v=>v.lang==="en-US"&&v.localService)||voices.find(v=>v.lang.startsWith("en"));if(voice)utterance.voice=voice;
- activeUtterance=utterance;voiceStatus.textContent="Narration requested.";
- utterance.onstart=()=>{voiceStatus.textContent="Narrating: "+message;};
- utterance.onend=()=>{voiceStatus.textContent="Narration complete; next cue will follow.";if(activeUtterance===utterance)activeUtterance=null;};
- utterance.onerror=event=>{if(activeUtterance===utterance){voiceStatus.textContent="Narration error: "+event.error+". Tap Test narration to retry.";activeUtterance=null;}};
- try{synth.resume();synth.speak(utterance);}catch(err){voiceStatus.textContent="Narration unavailable: "+err.message;}
-}
-const testVoice=document.createElement("button");testVoice.type="button";testVoice.textContent="Test narration";e.startBtn.after(testVoice);testVoice.addEventListener("click",()=>{if("speechSynthesis" in window)window.speechSynthesis.cancel();speakNarration("This is the Levels guided narration test. You should hear this voice clearly.");});
-if("speechSynthesis" in window)window.speechSynthesis.getVoices();
-function narrativeTick(session,elapsed){
- if(e.speechMode.value==="silent"||!("speechSynthesis" in window))return;
- const cue=narrativeCues[session.level-1], guided=e.speechMode.value==="guided";
- const schedule=[[0,"Focus level "+session.level+". "+labels[session.level-1]+". Settle into a comfortable position. Keep your breathing natural."],[.08,"Notice the support beneath your body. "+cue],[.20,cue+" There is no need to force an experience."],[.34,"If your attention wanders, gently return to the sound. "+cue],[.48,"Allow a period of quiet observation."],[.62,cue+" Remain comfortable and aware of your surroundings."],[.76,"Let the sounds remain in the background. Notice your breathing."],[.90,"Begin returning your attention to your surroundings. Notice the contact of your body with the surface beneath you."],[.96,"Gently move your fingers and toes. Open your eyes when comfortable. Take your time before standing."]];
- const selected=guided?schedule:schedule.filter((_,i)=>[0,7,8].includes(i));
- let index=-1;for(let i=0;i<selected.length;i++)if(elapsed>=selected[i][0]*session.duration)index=i;
- if(index<0||index<= (session.lastNarration??-1))return;
- session.lastNarration=index;
- speakNarration(selected[index][1]);
-}
+const voiceStatus=document.createElement("div");voiceStatus.setAttribute("role","status");e.status.after(voiceStatus);
+const admin=document.createElement("input");admin.type="password";admin.placeholder="Administrator password (Onyx preview)";admin.autocomplete="off";e.startBtn.before(admin);
+const cueTimes=[0,.08,.20,.34,.48,.62,.76,.90,.96];
+async function preloadNarration(session,password){const indices=session.mode==="guided"?[0,1,2,3,4,5,6,7,8]:[0,7,8];const buffers=await Promise.all(indices.map(async i=>{const path="narration/approved/focus-"+String(session.level).padStart(2,"0")+"-"+String(i+1).padStart(2,"0")+".mp3";const r=await fetch("/api/narration-manager",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json",Authorization:"Bearer "+password},body:JSON.stringify({action:"playApproved",path})});if(!r.ok)throw Error("Onyx recording unavailable ("+r.status+")");return [i,await session.context.decodeAudioData(await r.arrayBuffer())]}));session.buffers=new Map(buffers)}
+function narrativeTick(session,elapsed){if(!session.buffers)return;for(const [i,buffer] of session.buffers){if(elapsed<cueTimes[i]*session.duration||session.played.has(i))continue;session.played.add(i);const ctx=session.context,source=ctx.createBufferSource();source.buffer=buffer;source.connect(session.voice);const now=ctx.currentTime;session.duck.gain.cancelScheduledValues(now);session.duck.gain.setTargetAtTime(.30,now,.15);session.duck.gain.setTargetAtTime(1,now+buffer.duration,.35);source.start();voiceStatus.textContent="Onyx narration "+(i+1)+" / 9";source.onended=()=>{source.disconnect();voiceStatus.textContent="Onyx narration ready"};break}}
 function createAudio(){
  const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error("Web Audio is unavailable.");
  const context=new Audio(),duration=clamp(e.sessionMinutes.value,10,30)*60,level=+e.focusLevel.value;
  const merge=context.createChannelMerger(2),compress=context.createDynamicsCompressor(),master=context.createGain(),media=context.createMediaStreamDestination();
  compress.threshold.value=-18;compress.ratio.value=3;master.gain.setValueAtTime(0,context.currentTime);master.gain.linearRampToValueAtTime(clamp(e.masterVol.value,0,.7),context.currentTime+2);
- merge.connect(compress).connect(master);master.connect(context.destination);master.connect(media);
+ const duck=context.createGain(),voice=context.createGain();voice.gain.value=clamp(e.voiceVol.value,0,1);merge.connect(duck).connect(compress).connect(master);voice.connect(master);master.connect(context.destination);master.connect(media);
  const osc=[];
  const profiles=[[220,1.5,2,"sine","white",350,0.018,0.06],[196,2,3,"triangle","white",523,0.031,0.08499999999999999],[247,1.25,2.5,"sine","white",696,0.044,0.11],[174,1.333,4,"sine","pink",869,0.056999999999999995,0.135],[294,1.618,3.5,"triangle","pink",1042,0.06999999999999999,0.16],[165,2.5,2,"sine","pink",1215,0.083,0.06],[147,1.75,3,"triangle","brown",1388,0.096,0.08499999999999999],[185,1.5,2.5,"sine","brown",1561,0.109,0.11],[131,2,4,"sine","brown",1734,0.122,0.135],[110,1.25,3.5,"triangle","white",1907,0.018,0.16],[156,1.333,2,"sine","white",2080,0.031,0.06],[208,1.618,3,"triangle","white",353,0.044,0.08499999999999999],[139,2.5,2.5,"sine","pink",526,0.056999999999999995,0.11],[123,1.75,4,"sine","pink",699,0.06999999999999999,0.135],[82,1.5,3.5,"triangle","pink",872,0.083,0.16],[98,2,2,"sine","brown",1045,0.096,0.06],[117,1.25,3,"triangle","brown",1218,0.109,0.08499999999999999],[146,1.333,2.5,"sine","brown",1391,0.122,0.11],[175,1.618,4,"sine","white",1564,0.018,0.135],[104,2.5,3.5,"triangle","white",1737,0.031,0.16],[130,1.75,2,"sine","white",1910,0.044,0.06],[87,1.5,3,"triangle","pink",2083,0.056999999999999995,0.08499999999999999],[93,2,2.5,"sine","pink",356,0.06999999999999999,0.11],[112,1.25,4,"sine","pink",529,0.083,0.135],[126,1.333,3.5,"triangle","brown",702,0.096,0.16],[76,1.618,2,"sine","brown",875,0.109,0.06],[164,2.5,3,"triangle","brown",1048,0.122,0.08499999999999999],[108,1.75,2.5,"sine","white",1221,0.018,0.11],[144,1.5,4,"sine","white",1394,0.031,0.135],[192,2,3.5,"triangle","white",1567,0.044,0.16],[128,1.25,2,"sine","pink",1740,0.056999999999999995,0.06],[96,1.333,3,"triangle","pink",1913,0.06999999999999999,0.08499999999999999],[160,1.618,2.5,"sine","pink",2086,0.083,0.11],[120,2.5,4,"sine","brown",359,0.096,0.135],[180,1.75,3.5,"triangle","brown",532,0.109,0.16]];
  const [base,r2,r3,wave,color,cutoff,rate,pulse]=profiles[level-1];
@@ -150,18 +129,18 @@ function createAudio(){
  const drift=context.createOscillator(),depth=context.createGain();drift.frequency.value=.025+k*.007;depth.gain.value=weights[k]*.18;drift.connect(depth).connect(gain.gain);osc.push(drift);
  }
  const target=clamp(e.masterVol.value,0,.7);master.gain.cancelScheduledValues(now);master.gain.setValueAtTime(0,now);master.gain.linearRampToValueAtTime(target,now+3);master.gain.setValueAtTime(target,now+duration-8);master.gain.linearRampToValueAtTime(0,now+duration);
- const all={context,duration,osc,media,timer:null,started:0,level,stopping:false};
+ const all={context,duration,osc,media,timer:null,started:0,level,stopping:false,duck,voice,mode:e.speechMode.value,played:new Set()};
  osc.forEach(x=>x.start());return all;
 }
 function updateControls(){const active=!!running;e.startBtn.disabled=active;e.pauseBtn.disabled=!active||running.context.state==="suspended";e.resumeBtn.disabled=!active||running.context.state!=="suspended";e.stopBtn.disabled=!active;}
 async function start(){
  if(running)return;try{
  lastBlob=null;parts=[];lastLevel=+e.focusLevel.value;e.downloadArea.replaceChildren();
- const session=createAudio();running=session;const resumed=session.context.resume();narrativeTick(session,0);await resumed;
+ const session=createAudio();running=session;await session.context.resume();if(session.mode!=="silent"&&admin.value){await session.context.suspend();voiceStatus.textContent="Loading approved Onyx recordings…";await preloadNarration(session,admin.value);if(running!==session)return;await session.context.resume();}else voiceStatus.textContent="Narration is available for administrator testing only.";
  const mime=preferredMime();lastMime=mime||"";recorder=null;
- if(window.MediaRecorder)try{recorder=new MediaRecorder(session.media.stream,mime?{mimeType:mime}:undefined);recorder.ondataavailable=x=>{if(x.data?.size)parts.push(x.data)};recorder.start(1000);}catch(err){recorder=null;}
- session.started=session.context.currentTime;session.timer=setInterval(()=>{if(running!==session)return;const rem=Math.max(0,session.duration-(session.context.currentTime-session.started));e.timer.textContent=fmt(rem);if(session.context.state==="running"&&rem>0)narrativeTick(session,session.duration-rem);if(rem<=0)stop()},250);
- updateControls();status(recorder?"Playing and recording.":"Playing. Recording is unavailable.");
+ if(false&&window.MediaRecorder)try{recorder=new MediaRecorder(session.media.stream,mime?{mimeType:mime}:undefined);recorder.ondataavailable=x=>{if(x.data?.size)parts.push(x.data)};recorder.start(1000);}catch(err){recorder=null;}
+ session.started=session.context.currentTime;narrativeTick(session,0);session.timer=setInterval(()=>{if(running!==session)return;const rem=Math.max(0,session.duration-(session.context.currentTime-session.started));e.timer.textContent=fmt(rem);if(session.context.state==="running"&&rem>0)narrativeTick(session,session.duration-rem);if(rem<=0)stop()},250);
+ updateControls();status("Playing. Audio downloads disabled.");
  }catch(err){status("Audio start failed: "+err.message,true);if(running)await stop()}
 }
 async function pause(){if(!running)return;try{if(recorder?.state==="recording")recorder.pause();await running.context.suspend();if(window.speechSynthesis)speechSynthesis.cancel();updateControls();status("Paused.")}catch(err){status(err.message,true)}}
@@ -172,7 +151,7 @@ async function stop(){
  if(recorder&&recorder.state!=="inactive")try{await new Promise(resolve=>{const timeout=setTimeout(resolve,2000);recorder.addEventListener("stop",()=>{clearTimeout(timeout);resolve()},{once:true});recorder.stop()})}catch{}
  const type=recorder?.mimeType||lastMime||"audio/webm";lastBlob=parts.length?new Blob(parts,{type}):null;lastMime=type;
  session.osc.forEach(n=>{try{n.stop()}catch{}});try{await session.context.close()}catch{}
- running=null;recorder=null;updateControls();refresh();status(lastBlob?"Stopped. Audio ready to export.":"Stopped. No recorded audio on this browser.");
+ running=null;recorder=null;updateControls();refresh();status("Stopped.");
 }
 function exportAudio(){if(running){status("Stop the current session before exporting.",true);return}if(!lastBlob){status("No recording available. Start and stop a session first.",true);return}
  const ext=lastMime.includes("mp4")?"m4a":lastMime.includes("ogg")?"ogg":lastMime.includes("webm")?"webm":"audio";
@@ -184,6 +163,6 @@ const handlers={recommendBtn:recommend,saveOutcomeBtn:saveOutcome,exportHistoryB
 Object.entries(handlers).forEach(([id,fn])=>e[id].addEventListener("click",fn));
 e.focusLevel.addEventListener("change",async()=>{if(running){await stop();refresh();await start()}else refresh()});e.sessionMinutes.addEventListener("change",()=>{if(!running)refresh()});
 const cfg=syncCfg();e.supabaseUrl.value=cfg.url||"";e.supabaseKey.value=cfg.key||"";
-authState();recommend();refresh();updateControls();
+e.exportBtn.hidden=true;e.exportBtn.disabled=true;authState();recommend();refresh();updateControls();
 if("serviceWorker" in navigator)navigator.serviceWorker.register("./sw.js").catch(()=>{});
 })();
