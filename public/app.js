@@ -92,17 +92,27 @@ function createAudio(){
  const merge=context.createChannelMerger(2),compress=context.createDynamicsCompressor(),master=context.createGain(),media=context.createMediaStreamDestination();
  compress.threshold.value=-18;compress.ratio.value=3;master.gain.setValueAtTime(0,context.currentTime);master.gain.linearRampToValueAtTime(clamp(e.masterVol.value,0,.7),context.currentTime+2);
  merge.connect(compress).connect(master);master.connect(context.destination);master.connect(media);
- const osc=[],stoppers=[];
- function tone(base,gain,scale){const left=context.createOscillator(),right=context.createOscillator(),gl=context.createGain(),gr=context.createGain();
- left.frequency.value=base;right.frequency.setValueAtTime(base+b0(level),context.currentTime);right.frequency.linearRampToValueAtTime(base+b1(level),context.currentTime+duration);
- gl.gain.value=gain;gr.gain.value=gain;left.connect(gl).connect(merge,0,0);right.connect(gr).connect(merge,0,1);
- const lfo=context.createOscillator(),depth=context.createGain();lfo.frequency.value=.045;depth.gain.value=Math.min(+e.modDepth.value,b1(level)*.6)*scale;lfo.connect(depth).connect(right.frequency);
- osc.push(left,right,lfo);}
- const harmonic=clamp(e.harmonicMix.value,0,1);tone(90,.14,1);tone(180,.09*harmonic,.65);tone(360,.05*harmonic,.4);
- const buffer=context.createBuffer(2,context.sampleRate*2,context.sampleRate);for(let ch=0;ch<2;ch++){const data=buffer.getChannelData(ch);for(let i=0;i<data.length;i++)data[i]=(Math.random()*2-1)*.32}
+ const osc=[];
+ const profiles=[[220,1.5,2,"sine","white",350,0.018,0.06],[196,2,3,"triangle","white",523,0.031,0.08499999999999999],[247,1.25,2.5,"sine","white",696,0.044,0.11],[174,1.333,4,"sine","pink",869,0.056999999999999995,0.135],[294,1.618,3.5,"triangle","pink",1042,0.06999999999999999,0.16],[165,2.5,2,"sine","pink",1215,0.083,0.06],[147,1.75,3,"triangle","brown",1388,0.096,0.08499999999999999],[185,1.5,2.5,"sine","brown",1561,0.109,0.11],[131,2,4,"sine","brown",1734,0.122,0.135],[110,1.25,3.5,"triangle","white",1907,0.018,0.16],[156,1.333,2,"sine","white",2080,0.031,0.06],[208,1.618,3,"triangle","white",353,0.044,0.08499999999999999],[139,2.5,2.5,"sine","pink",526,0.056999999999999995,0.11],[123,1.75,4,"sine","pink",699,0.06999999999999999,0.135],[82,1.5,3.5,"triangle","pink",872,0.083,0.16],[98,2,2,"sine","brown",1045,0.096,0.06],[117,1.25,3,"triangle","brown",1218,0.109,0.08499999999999999],[146,1.333,2.5,"sine","brown",1391,0.122,0.11],[175,1.618,4,"sine","white",1564,0.018,0.135],[104,2.5,3.5,"triangle","white",1737,0.031,0.16],[130,1.75,2,"sine","white",1910,0.044,0.06],[87,1.5,3,"triangle","pink",2083,0.056999999999999995,0.08499999999999999],[93,2,2.5,"sine","pink",356,0.06999999999999999,0.11],[112,1.25,4,"sine","pink",529,0.083,0.135],[126,1.333,3.5,"triangle","brown",702,0.096,0.16],[76,1.618,2,"sine","brown",875,0.109,0.06],[164,2.5,3,"triangle","brown",1048,0.122,0.08499999999999999],[108,1.75,2.5,"sine","white",1221,0.018,0.11],[144,1.5,4,"sine","white",1394,0.031,0.135],[192,2,3.5,"triangle","white",1567,0.044,0.16],[128,1.25,2,"sine","pink",1740,0.056999999999999995,0.06],[96,1.333,3,"triangle","pink",1913,0.06999999999999999,0.08499999999999999],[160,1.618,2.5,"sine","pink",2086,0.083,0.11],[120,2.5,4,"sine","brown",359,0.096,0.135],[180,1.75,3.5,"triangle","brown",532,0.109,0.16]];
+ const [base,r2,r3,wave,color,cutoff,rate,pulse]=profiles[level-1];
+ const now=context.currentTime;
+ function tone(hz,gain,scale,type){
+  const left=context.createOscillator(),right=context.createOscillator(),gl=context.createGain(),gr=context.createGain();
+  left.type=right.type=type;left.frequency.value=hz;
+  right.frequency.setValueAtTime(hz+b0(level),now);right.frequency.linearRampToValueAtTime(hz+b1(level),now+duration);
+  gl.gain.value=gr.gain.value=gain;left.connect(gl).connect(merge,0,0);right.connect(gr).connect(merge,0,1);
+  const lfo=context.createOscillator(),depth=context.createGain();lfo.frequency.value=rate*scale;depth.gain.value=Math.min(+e.modDepth.value,b1(level)*.35)*scale;lfo.connect(depth).connect(right.frequency);
+  const trem=context.createOscillator(),amp=context.createGain();trem.frequency.value=rate*(1+scale);amp.gain.value=gain*pulse;trem.connect(amp);amp.connect(gl.gain);amp.connect(gr.gain);
+  osc.push(left,right,lfo,trem);
+ }
+ const harmonic=clamp(e.harmonicMix.value,0,1);
+ tone(base,.12,1,wave);tone(base*r2,.075*harmonic,.65,"sine");tone(base*r3,.045*harmonic,.4,level%4===0?"triangle":"sine");
+ const buffer=context.createBuffer(2,context.sampleRate*4,context.sampleRate);
+ for(let ch=0;ch<2;ch++){const data=buffer.getChannelData(ch);let brown=0,pink=0;for(let i=0;i<data.length;i++){const white=Math.random()*2-1;brown=(brown+.02*white)/1.02;pink=.92*pink+.08*white;data[i]=color==="brown"?brown*1.8:color==="pink"?pink*.8:white*.25;}}
  const noise=context.createBufferSource(),low=context.createBiquadFilter(),high=context.createBiquadFilter(),volume=context.createGain(),split=context.createChannelSplitter(2);
- noise.buffer=buffer;noise.loop=true;low.type="lowpass";low.frequency.value=1200;high.type="highpass";high.frequency.value=60;volume.gain.value=clamp(e.noiseVol.value,0,.5);
+ noise.buffer=buffer;noise.loop=true;low.type="lowpass";low.frequency.value=cutoff;high.type="highpass";high.frequency.value=level<10?100:35;volume.gain.value=clamp(e.noiseVol.value,0,.5);
  noise.connect(low).connect(high).connect(volume).connect(split);split.connect(merge,0,0);split.connect(merge,1,1);osc.push(noise);
+ const target=clamp(e.masterVol.value,0,.7);master.gain.cancelScheduledValues(now);master.gain.setValueAtTime(0,now);master.gain.linearRampToValueAtTime(target,now+3);master.gain.setValueAtTime(target,now+duration-8);master.gain.linearRampToValueAtTime(0,now+duration);
  const all={context,duration,osc,media,timer:null,started:0,level,stopping:false};
  osc.forEach(x=>x.start());return all;
 }
@@ -135,7 +145,7 @@ window.addEventListener("beforeinstallprompt",event=>{event.preventDefault();pro
 e.installBtn.addEventListener("click",async()=>{if(promptEvent){await promptEvent.prompt();promptEvent=null}else status("On iPhone, open in Safari and choose Share → Add to Home Screen.")});
 const handlers={recommendBtn:recommend,saveOutcomeBtn:saveOutcome,exportHistoryBtn:()=>download(new Blob([JSON.stringify(history(),null,2)],{type:"application/json"}),"focus-history.json"),clearHistoryBtn:()=>{localStorage.removeItem(key());refresh();status("Local history cleared.")},saveSyncConfigBtn:saveCfg,signUpBtn:()=>authAction("signup"),signInBtn:()=>authAction("signin"),signOutBtn:signOut,pushCloudBtn:push,pullCloudBtn:pull,startBtn:start,pauseBtn:pause,resumeBtn:resume,stopBtn:stop,exportBtn:exportAudio};
 Object.entries(handlers).forEach(([id,fn])=>e[id].addEventListener("click",fn));
-e.focusLevel.addEventListener("change",()=>{if(!running)refresh()});e.sessionMinutes.addEventListener("change",()=>{if(!running)refresh()});
+e.focusLevel.addEventListener("change",async()=>{if(running){await stop();refresh();await start()}else refresh()});e.sessionMinutes.addEventListener("change",()=>{if(!running)refresh()});
 const cfg=syncCfg();e.supabaseUrl.value=cfg.url||"";e.supabaseKey.value=cfg.key||"";
 authState();recommend();refresh();updateControls();
 if("serviceWorker" in navigator)navigator.serviceWorker.register("./sw.js").catch(()=>{});
