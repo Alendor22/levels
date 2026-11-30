@@ -1,12 +1,14 @@
 import {list,get,put} from "@vercel/blob";
 import {createHash,timingSafeEqual} from "node:crypto";
+import {allow,authFailed} from "./_lib/guard.js";
 const hash=s=>createHash("sha256").update(s).digest();
 export default async function handler(req,res){
 res.setHeader("Cache-Control","no-store");
 if(req.method!=="POST")return res.status(405).end();
+if(!allow(req,res,"manager",120))return;
 const token=process.env.BLOB_READ_WRITE_TOKEN,pass=process.env.NARRATION_ADMIN_PASSWORD;
 if(!token||!pass)return res.status(503).json({error:"Not configured"});
-if(!timingSafeEqual(hash(pass),hash((req.headers.authorization||"").replace(/^Bearer /,""))))return res.status(401).json({error:"Invalid password"});
+if(!timingSafeEqual(hash(pass),hash((req.headers.authorization||"").replace(/^Bearer /,"")))){await authFailed(req);return res.status(401).json({error:"Invalid password"})}
 const {action,path}=req.body||{};
 const valid=p=>typeof p==="string"&&/^narration\/drafts\/focus-(0[1-9]|[12][0-9]|3[0-5])-0[1-9]-[a-f0-9]{64}\.mp3$/.test(p);
 try{
