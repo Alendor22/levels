@@ -1,12 +1,14 @@
 import {put,get} from "@vercel/blob";
 import {createHash,timingSafeEqual} from "node:crypto";
+import {allow,authFailed} from "./_lib/guard.js";
 const digest=b=>createHash("sha256").update(b).digest("hex");
 export default async function handler(req,res){
 res.setHeader("Cache-Control","no-store");
 if(req.method!=="POST")return res.status(405).end();
+if(!allow(req,res,"migrate",60))return;
 const pass=process.env.NARRATION_ADMIN_PASSWORD,token=process.env.BLOB_READ_WRITE_TOKEN;
 if(!pass||!token)return res.status(503).json({error:"Storage not configured"});
-if(!timingSafeEqual(Buffer.from(digest(pass)),Buffer.from(digest((req.headers.authorization||"").replace(/^Bearer /,"")))))return res.status(401).json({error:"Invalid password"});
+if(!timingSafeEqual(Buffer.from(digest(pass)),Buffer.from(digest((req.headers.authorization||"").replace(/^Bearer /,""))))){await authFailed(req);return res.status(401).json({error:"Invalid password"})}
 const {name,audio}=req.body||{};
 if(!/^focus-(0[1-9]|[12][0-9]|3[0-5])-0[1-9]\.mp3$/.test(name||"")||typeof audio!=="string"||audio.length>4000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(audio))return res.status(400).json({error:"Invalid recording"});
 const bytes=Buffer.from(audio,"base64");

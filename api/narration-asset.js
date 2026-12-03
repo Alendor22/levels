@@ -1,7 +1,9 @@
 import {createHash,timingSafeEqual} from "node:crypto";
+import {allow,authFailed} from "./_lib/guard.js";
 export default async function handler(req,res){
 res.setHeader("Cache-Control","no-store");
 if(req.method!=="POST")return res.status(405).end();
+if(!allow(req,res,"asset",120))return;
 const base=process.env.SUPABASE_URL?.replace(/\/$/,""),key=process.env.SUPABASE_SERVICE_ROLE_KEY,pass=process.env.NARRATION_ADMIN_PASSWORD;
 if(!base||!key||!pass)return res.status(503).json({error:"Private storage not configured"});
 const token=(req.headers.authorization||"").replace(/^Bearer /,"");
@@ -12,7 +14,7 @@ const headers={apikey:key,Authorization:"Bearer "+key};
 const path="focus-"+String(level).padStart(2,"0")+"/"+String(segment).padStart(2,"0")+".mp3";
 try{
 if(action==="approve"){
-if(!timingSafeEqual(hash(token),hash(pass)))return res.status(401).end();
+if(!timingSafeEqual(hash(token),hash(pass))){await authFailed(req);return res.status(401).end()}
 if(typeof audio!=="string"||audio.length>4000000||!/^[A-Za-z0-9+/]+={0,2}$/.test(audio))return res.status(400).end();
 const bytes=Buffer.from(audio,"base64");
 if(bytes.length<128||!(bytes.subarray(0,3).toString()==="ID3"||(bytes[0]===255&&(bytes[1]&224)===224)))return res.status(400).json({error:"Invalid MP3"});
