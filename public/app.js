@@ -142,7 +142,8 @@ function updateControls(){const active=!!running;e.startBtn.disabled=active;e.pa
 async function start(){
  if(running)return;try{
  lastBlob=null;parts=[];lastLevel=+e.focusLevel.value;e.downloadArea.replaceChildren();
- const session=createAudio();running=session;await session.context.resume();if(session.mode!=="silent"&&admin?.value){await session.context.suspend();voiceStatus.textContent="Loading approved Onyx recordings…";await preloadNarration(session,admin.value);if(running!==session)return;await session.context.resume();}else voiceStatus.textContent="Narration is available for administrator testing only.";
+ const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error("Web Audio is unavailable.");if(!sharedContext||sharedContext.state==="closed")sharedContext=new Audio();const unlock=sharedContext.resume();
+ const session=createAudio();running=session;await unlock;if(session.mode!=="silent"&&admin?.value){await session.context.suspend();voiceStatus.textContent="Loading approved Onyx recordings…";await preloadNarration(session,admin.value);if(running!==session)return;await session.context.resume();}else voiceStatus.textContent="Narration is available for administrator testing only.";
  const mime=preferredMime();lastMime=mime||"";recorder=null;
  session.started=session.context.currentTime;narrativeTick(session,0);session.timer=setInterval(()=>{if(running!==session)return;const rem=Math.max(0,session.duration-(session.context.currentTime-session.started));e.timer.textContent=fmt(rem);if(session.context.state==="running"&&rem>0)narrativeTick(session,session.duration-rem);if(rem<=0)stop()},250);
  updateControls();status("Playing. Audio downloads disabled.");
