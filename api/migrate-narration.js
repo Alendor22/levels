@@ -5,7 +5,7 @@ const digest=b=>createHash("sha256").update(b).digest("hex");
 export default async function handler(req,res){
 res.setHeader("Cache-Control","no-store");
 if(req.method!=="POST")return res.status(405).end();
-if(!allow(req,res,"migrate",60))return;
+if(!allow(req,res,"migrate",360))return;
 const pass=process.env.NARRATION_ADMIN_PASSWORD,token=process.env.BLOB_READ_WRITE_TOKEN;
 if(!pass||!token)return res.status(503).json({error:"Storage not configured"});
 if(!timingSafeEqual(Buffer.from(digest(pass)),Buffer.from(digest((req.headers.authorization||"").replace(/^Bearer /,""))))){await authFailed(req);return res.status(401).json({error:"Invalid password"})}
