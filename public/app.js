@@ -90,7 +90,19 @@ const narrativeCues=["Notice the room around you and the contact of your feet.",
 const voiceStatus=document.createElement("div");voiceStatus.setAttribute("role","status");e.status.after(voiceStatus);
 const admin=new URLSearchParams(location.search).has("admin")?document.createElement("input"):null;if(admin){admin.type="password";admin.placeholder="Administrator password (Onyx preview)";admin.autocomplete="off";e.startBtn.before(admin);}
 const cueTimes=[0,.08,.20,.34,.48,.62,.76,.90,.96];
-async function preloadNarration(session,password){const indices=session.mode==="guided"?[0,1,2,3,4,5,6,7,8]:[0,7,8];const buffers=await Promise.all(indices.map(async i=>{const path="narration/approved/focus-"+String(session.level).padStart(2,"0")+"-"+String(i+1).padStart(2,"0")+".mp3";const r=await fetch("/api/narration-manager",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json",Authorization:"Bearer "+password},body:JSON.stringify({action:"playApproved",path})});if(!r.ok)throw Error("Onyx recording unavailable ("+r.status+")");return [i,await session.context.decodeAudioData(await r.arrayBuffer())]}));session.buffers=new Map(buffers)}
+async function preloadNarration(session,password){
+ const indices=session.mode==="guided"?[0,1,2,3,4,5,6,7,8]:[0,7,8],buffers=[],issues=[];
+ for(const i of indices){
+  const path="narration/approved/focus-"+String(session.level).padStart(2,"0")+"-"+String(i+1).padStart(2,"0")+".mp3";
+  try{
+   const r=await fetch("/api/narration-manager",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json",Authorization:"Bearer "+password},body:JSON.stringify({action:"playApproved",path})});
+   if(!r.ok){issues.push(r.status===401||r.status===403?"Admin password was rejected. Check it and try again.":"Narration track "+(i+1)+" unavailable (HTTP "+r.status+").");if(r.status===401||r.status===403)break;continue;}
+   buffers.push([i,await session.context.decodeAudioData(await r.arrayBuffer())]);
+  }catch(err){issues.push(err.message||"Narration track "+(i+1)+" could not be loaded.");}
+ }
+ session.buffers=new Map(buffers);
+ if(issues.length)session.narrationError=issues[0];else if(!buffers.length)session.narrationError="No approved narration tracks are stored for this focus level.";
+}
 function narrativeTick(session,elapsed){if(!session.buffers)return;for(const [i,buffer] of session.buffers){if(elapsed<cueTimes[i]*session.duration||session.played.has(i))continue;session.played.add(i);const ctx=session.context,source=ctx.createBufferSource();source.buffer=buffer;source.connect(session.voice);const now=ctx.currentTime;session.duck.gain.cancelScheduledValues(now);session.duck.gain.setTargetAtTime(.30,now,.15);session.duck.gain.setTargetAtTime(1,now+buffer.duration,.35);source.start();voiceStatus.textContent="Onyx narration "+(i+1)+" / 9";source.onended=()=>{source.disconnect();voiceStatus.textContent="Onyx narration ready"};break}}
 function noiseBuffer(context,k){
  const id=k+":"+context.sampleRate;if(noiseCache.has(id))return noiseCache.get(id);
@@ -143,10 +155,12 @@ async function start(){
  if(running)return;try{
  lastBlob=null;parts=[];lastLevel=+e.focusLevel.value;e.downloadArea.replaceChildren();
  const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error("Web Audio is unavailable.");if(!sharedContext||sharedContext.state==="closed")sharedContext=new Audio();const unlock=sharedContext.resume();
- const session=createAudio();running=session;await unlock;if(session.mode!=="silent"&&admin?.value){await session.context.suspend();voiceStatus.textContent="Loading approved Onyx recordings…";await preloadNarration(session,admin.value);if(running!==session)return;await session.context.resume();}else voiceStatus.textContent="Narration is available for administrator testing only.";
+ const session=createAudio();running=session;await unlock;if(session.context.state!=="running")throw Error("Audio is blocked by the browser. Tap Start again and check the phone media volume.");
+ if(session.mode!=="silent"&&admin?.value){voiceStatus.textContent="Loading approved Onyx recordings…";try{await preloadNarration(session,admin.value)}catch(err){session.narrationError=err.message||"Narration could not be loaded."}if(running!==session)return;voiceStatus.textContent=session.narrationError||("Onyx narration ready ("+session.buffers.size+" tracks)")}else voiceStatus.textContent="Narration is available for administrator testing only.";
+ const now=session.context.currentTime,target=clamp(e.masterVol.value,0,.7);session.master.gain.cancelScheduledValues(now);session.master.gain.setValueAtTime(0,now);session.master.gain.linearRampToValueAtTime(target,now+3);session.master.gain.setValueAtTime(target,now+session.duration-8);session.master.gain.linearRampToValueAtTime(0,now+session.duration);
  const mime=preferredMime();lastMime=mime||"";recorder=null;
  session.started=session.context.currentTime;narrativeTick(session,0);session.timer=setInterval(()=>{if(running!==session)return;const rem=Math.max(0,session.duration-(session.context.currentTime-session.started));e.timer.textContent=fmt(rem);if(session.context.state==="running"&&rem>0)narrativeTick(session,session.duration-rem);if(rem<=0)stop()},250);
- updateControls();status("Playing. Audio downloads disabled.");
+ updateControls();status(session.narrationError?"Playing tones; "+session.narrationError:"Playing. Audio downloads disabled.");
  }catch(err){status("Audio start failed: "+err.message,true);if(running)await stop()}
 }
 async function pause(){if(!running)return;try{if(recorder?.state==="recording")recorder.pause();await running.context.suspend();if(window.speechSynthesis)speechSynthesis.cancel();updateControls();status("Paused.")}catch(err){status(err.message,true)}}
