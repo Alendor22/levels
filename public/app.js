@@ -91,17 +91,22 @@ const voiceStatus=document.createElement("div");voiceStatus.setAttribute("role",
 const admin=new URLSearchParams(location.search).has("admin")?document.createElement("input"):null;if(admin){admin.type="password";admin.placeholder="Administrator password (Onyx preview)";admin.autocomplete="off";e.startBtn.before(admin);}
 const cueTimes=[0,.08,.20,.34,.48,.62,.76,.90,.96];
 async function preloadNarration(session,password){
- const indices=session.mode==="guided"?[0,1,2,3,4,5,6,7,8]:[0,7,8],buffers=[],issues=[];
- for(const i of indices){
+ const indices=session.mode==="guided"?[0,1,2,3,4,5,6,7,8]:[0,7,8];
+ const load=async i=>{
   const path="narration/approved/focus-"+String(session.level).padStart(2,"0")+"-"+String(i+1).padStart(2,"0")+".mp3";
-  try{
-   const r=await fetch("/api/narration-manager",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json",Authorization:"Bearer "+password},body:JSON.stringify({action:"playApproved",path})});
-   if(!r.ok){issues.push(r.status===401||r.status===403?"Admin password was rejected. Check it and try again.":"Narration track "+(i+1)+" unavailable (HTTP "+r.status+").");if(r.status===401||r.status===403)break;continue;}
-   buffers.push([i,await session.context.decodeAudioData(await r.arrayBuffer())]);
-  }catch(err){issues.push(err.message||"Narration track "+(i+1)+" could not be loaded.");}
- }
+  const r=await fetch("/api/narration-manager",{method:"POST",cache:"no-store",headers:{"Content-Type":"application/json",Authorization:"Bearer "+password},body:JSON.stringify({action:"playApproved",path})});
+  if(r.status===401||r.status===403)throw Object.assign(Error("Admin password was rejected. Check it and try again."),{auth:true});
+  if(!r.ok)throw Error("Narration track "+(i+1)+" unavailable (HTTP "+r.status+").");
+  return [i,await session.context.decodeAudioData(await r.arrayBuffer())];
+ };
+ // First clip alone: a wrong password costs one failed attempt, not one per clip.
+ const first=await Promise.allSettled([load(indices[0])]);
+ const rest=first[0].reason?.auth?[]:await Promise.allSettled(indices.slice(1).map(load));
+ const results=[...first,...rest];
+ const buffers=results.filter(x=>x.status==="fulfilled").map(x=>x.value),issues=results.filter(x=>x.status==="rejected").map(x=>x.reason);
  session.buffers=new Map(buffers);
- if(issues.length)session.narrationError=issues[0];else if(!buffers.length)session.narrationError="No approved narration tracks are stored for this focus level.";
+ const issue=issues.find(x=>x?.auth)||issues[0];
+ if(issue)session.narrationError=issue.message||"Narration could not be loaded.";else if(!buffers.length)session.narrationError="No approved narration tracks are stored for this focus level.";
 }
 function narrativeTick(session,elapsed){if(!session.buffers)return;for(const [i,buffer] of session.buffers){if(elapsed<cueTimes[i]*session.duration||session.played.has(i))continue;session.played.add(i);const ctx=session.context,source=ctx.createBufferSource();source.buffer=buffer;source.connect(session.voice);const now=ctx.currentTime;session.duck.gain.cancelScheduledValues(now);session.duck.gain.setTargetAtTime(.30,now,.15);session.duck.gain.setTargetAtTime(1,now+buffer.duration,.35);source.start();voiceStatus.textContent="Onyx narration "+(i+1)+" / 9";source.onended=()=>{source.disconnect();voiceStatus.textContent="Onyx narration ready"};break}}
 function noiseBuffer(context,k){
@@ -157,7 +162,7 @@ async function start(){
  const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error("Web Audio is unavailable.");if(!sharedContext||sharedContext.state==="closed")sharedContext=new Audio();const unlock=sharedContext.resume();
  const session=createAudio();running=session;await unlock;if(session.context.state!=="running")throw Error("Audio is blocked by the browser. Tap Start again and check the phone media volume.");
  if(session.mode!=="silent"&&admin?.value){voiceStatus.textContent="Loading approved Onyx recordings…";try{await preloadNarration(session,admin.value)}catch(err){session.narrationError=err.message||"Narration could not be loaded."}if(running!==session)return;voiceStatus.textContent=session.narrationError||("Onyx narration ready ("+session.buffers.size+" tracks)")}else voiceStatus.textContent="Narration is available for administrator testing only.";
- const now=session.context.currentTime,target=clamp(e.masterVol.value,0,.7);session.master.gain.cancelScheduledValues(now);session.master.gain.setValueAtTime(0,now);session.master.gain.linearRampToValueAtTime(target,now+3);session.master.gain.setValueAtTime(target,now+session.duration-8);session.master.gain.linearRampToValueAtTime(0,now+session.duration);
+ const now=session.context.currentTime,target=clamp(e.masterVol.value,0,.7);const g=session.master.gain,current=g.value;g.cancelScheduledValues(now);g.setValueAtTime(current,now);g.linearRampToValueAtTime(target,now+Math.max(.05,3*(1-current/(target||1))));session.master.gain.setValueAtTime(target,now+session.duration-8);session.master.gain.linearRampToValueAtTime(0,now+session.duration);
  const mime=preferredMime();lastMime=mime||"";recorder=null;
  session.started=session.context.currentTime;narrativeTick(session,0);session.timer=setInterval(()=>{if(running!==session)return;const rem=Math.max(0,session.duration-(session.context.currentTime-session.started));e.timer.textContent=fmt(rem);if(session.context.state==="running"&&rem>0)narrativeTick(session,session.duration-rem);if(rem<=0)stop()},250);
  updateControls();status(session.narrationError?"Playing tones; "+session.narrationError:"Playing. Audio downloads disabled.");
