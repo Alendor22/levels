@@ -224,3 +224,8 @@ __marimo__/
 
 node_modules/
 .vercel/
+
+# TypeScript build output
+/public/build/
+/public/sw.js
+/.test-build/

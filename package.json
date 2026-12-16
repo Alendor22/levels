@@ -4,13 +4,21 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "python3 -m http.server 8080 --bind 127.0.0.1 --directory public",
-    "test": "for f in public/app.js public/sw.js skills/audio/engine.js skills/orchestrator/orchestrator.js api/*.js api/_lib/*.js; do node --check \"$f\" || exit 1; done && node -e \"JSON.parse(require('fs').readFileSync('vercel.json'))\""
+    "build": "node -e \"require('node:fs').rmSync('public/build',{recursive:true,force:true})\" && tsc -p tsconfig.json && tsc -p tsconfig.client.json && tsc -p tsconfig.worker.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
+    "dev": "npm run build && python3 -m http.server 8080 --bind 127.0.0.1 --directory public",
+    "test": "npm run build && tsc -p tsconfig.test.json && node --test .test-build/tests/*.test.js",
+    "format": "prettier --write \"src/**/*.ts\" \"api/**/*.ts\" \"skills/**/*.ts\" \"tests/**/*.ts\""
   },
   "dependencies": {
     "@vercel/blob": "^2.6.1"
   },
   "overrides": {
     "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3"
   }
 }
